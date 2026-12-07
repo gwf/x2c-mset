@@ -11,49 +11,58 @@ export X2C_CACHE_DIR := $(CURDIR)/builds/cache
 export EM_CACHE ?= $(CURDIR)/builds/em-cache
 WASM_CC := $(CURDIR)/web/wasm-cc
 STILL_OUTPUT ?= builds/viewer
+PORT ?= 4416
+X2C := $(X2C_HOME)/bin/x2c
+.DEFAULT_GOAL := build
 SOURCES := mandelbrot.x fractal.x palettes.x footer.x
 ASSETS := still-embed.html still.html still.js still-worker.js palette-images.js footer.js palettes.js PALETTE-LICENSES.txt
-LIB := $(STILL_OUTPUT)/obj/libmandelbrot.a
+LIB := builds/obj/wasm/libmandelbrot.a
 FLAGS := -O2 --no-entry $(LIB) "$(WASM_RUNTIME)" -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=1 -sEXPORT_ES6=1
 SAMPLER := _malloc,_free,_mandelbrot_checkpoint_region,_mandelbrot_strided_region,_mandelbrot_selected_region,_colorize_cyclic
-FOOTER := _mandelbrot_footer_state,_mandelbrot_footer_pad,_mandelbrot_footer_rotate,_mandelbrot_footer_step
 
-.PHONY: build web web-still run web-serve web-replay
-build web: web-still
 
-web-still: footer-ui
-	@rm -f "$(STILL_OUTPUT)/footer.css" "$(STILL_OUTPUT)/footer-state.js" "$(STILL_OUTPUT)/footer-state.wasm"
-	mkdir -p "$(STILL_OUTPUT)/obj"
+.PHONY: build web web-build serve force-link
+force-link:
+build: web-build
+web-build: $(addprefix $(STILL_OUTPUT)/,$(ASSETS)) $(STILL_OUTPUT)/index.html $(STILL_OUTPUT)/footer-ui.wasm $(STILL_OUTPUT)/sampler.wasm
+
+web: web-build
+	python3 tools/serve.py --port "$(PORT)" --open "$(STILL_OUTPUT)"
+
+serve: web-build
+	python3 tools/serve.py --port "$(PORT)" "$(STILL_OUTPUT)"
+
+$(addprefix $(STILL_OUTPUT)/,$(ASSETS)): $(STILL_OUTPUT)/%: web/%
+	mkdir -p "$(STILL_OUTPUT)"
+	cp "$<" "$@"
+
+$(STILL_OUTPUT)/index.html: web/still-embed.html
+	mkdir -p "$(STILL_OUTPUT)"
+	cp web/still-embed.html "$@"
+
+ifeq ($(wildcard $(STILL_OUTPUT)/sampler.js),)
+$(STILL_OUTPUT)/sampler.wasm: force-link
+endif
+$(STILL_OUTPUT)/sampler.wasm: $(SOURCES) Makefile web/wasm-cc $(WASM_RUNTIME) $(X2C)
+	mkdir -p "$(STILL_OUTPUT)" "builds/obj/wasm"
 	"$(X2C_HOME)/bin/x2c" build --kind static-library -O2 -D MANDELBROT_WEB=1 \
 	  --package-dir "$(WASM_PACKAGES)" --cc "$(WASM_CC)" --ar emar --meta-cc cc \
 	  -I "$(WASM_CUI_INCLUDE)" --c-include-dir "$(WASM_CUI_INCLUDE)" \
-	  --build-dir "$(STILL_OUTPUT)/obj" --output "$(LIB)" $(SOURCES)
+	  --build-dir "builds/obj/wasm" --output "$(LIB)" $(SOURCES)
 	"$(WASM_CC)" $(FLAGS) -sENVIRONMENT=worker -sEXPORTED_FUNCTIONS=$(SAMPLER) \
 	  -sEXPORTED_RUNTIME_METHODS=HEAPF32,HEAPF64,HEAPU8 -o "$(STILL_OUTPUT)/sampler.js"
-	cp $(addprefix web/,$(ASSETS)) "$(STILL_OUTPUT)/"
-	cp web/still-embed.html "$(STILL_OUTPUT)/index.html"
-
-# The historical pan comparison loads the original HTML controls.
-.PHONY: legacy-footer
-legacy-footer: web-still
-	"$(WASM_CC)" $(FLAGS) -sENVIRONMENT=web -sEXPORTED_FUNCTIONS=$(FOOTER) \
-	  -sEXPORTED_RUNTIME_METHODS=HEAPU8 -o "$(STILL_OUTPUT)/footer-state.js"
-
-run web-serve: web-still
-	python3 ../tools/serve-mandelbrot.py
-
-web-replay:
-	$(MAKE) -C ../deprecated/mandelbrot-original web-replay
 
 FOOTER_UI_EXPORTS := _footer_init,_footer_frame,_footer_pointer,_footer_key,_footer_mirror_focus,_footer_scroll,_footer_leave,_footer_focus,_footer_set_ramp_count,_footer_colors,_footer_positions,_footer_stats,_footer_adjust,_footer_value,_footer_popup,_footer_over_panel,_footer_over_info,_footer_bounds,_footer_events,_footer_post_notice,_mandelbrot_footer_state,_mandelbrot_footer_step
-.PHONY: footer-ui
-footer-ui:
-	mkdir -p "$(STILL_OUTPUT)/obj/footer-ui"
+ifeq ($(wildcard $(STILL_OUTPUT)/footer-ui.js),)
+$(STILL_OUTPUT)/footer-ui.wasm: force-link
+endif
+$(STILL_OUTPUT)/footer-ui.wasm: footer-ui.x footer.x web/footer-host.c web/wasm-cc Makefile $(WASM_RUNTIME) $(X2C) $(WASM_PACKAGES)/x2cui/wasm/lib/libx2cui.a $(WASM_PACKAGES)/x2cui/wasm/lib/libcui.a
+	mkdir -p "$(STILL_OUTPUT)" "builds/obj/wasm/footer-ui"
 	"$(X2C_HOME)/bin/x2c" build --kind static-library -O2 -D MANDELBROT_WEB=1 \
 	  --package-dir "$(WASM_PACKAGES)" --cc "$(WASM_CC)" --ar emar --meta-cc cc \
 	  -I "$(WASM_CUI_INCLUDE)" --c-include-dir "$(WASM_CUI_INCLUDE)" \
-	  --build-dir "$(STILL_OUTPUT)/obj/footer-ui" --output "$(STILL_OUTPUT)/obj/libfooter-ui.a" footer-ui.x footer.x
-	"$(WASM_CC)" -O2 --no-entry -I "$(WASM_CUI_INCLUDE)" web/footer-host.c "$(STILL_OUTPUT)/obj/libfooter-ui.a" \
+	  --build-dir "builds/obj/wasm/footer-ui" --output "builds/obj/wasm/libfooter-ui.a" footer-ui.x footer.x
+	"$(WASM_CC)" -O2 --no-entry -I "$(WASM_CUI_INCLUDE)" web/footer-host.c "builds/obj/wasm/libfooter-ui.a" \
 	  "$(WASM_PACKAGES)/x2cui/wasm/lib/libx2cui.a" "$(WASM_PACKAGES)/x2cui/wasm/lib/libcui.a" "$(WASM_RUNTIME)" \
 	  -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web -sMAX_WEBGL_VERSION=2 \
 	  -sGL_ENABLE_GET_PROC_ADDRESS=1 -sEXPORTED_FUNCTIONS=$(FOOTER_UI_EXPORTS) -sEXPORTED_RUNTIME_METHODS=HEAPU8 \

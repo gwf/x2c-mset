@@ -1,26 +1,19 @@
-# Active Mandelbrot viewer
+# mset
 
-Use the [mandelbrot directory](./) on `main` for viewer development. On Gary’s Mac the shared checkout is `/Users/gary/Git/x2c-ux/mandelbrot/`. The application builds from source with the installed x2c and Emscripten toolchains.
+An interactive Mandelbrot viewer written in x2c. Drag to pan, scroll or pinch to zoom, and use the footer to change the palette. Open the info card to copy a view link, copy an iframe, save the visible image, or prepare a social post.
 
-From the repository root run `make prepare-viewer`, then `make serve`. Open [the active viewer](http://127.0.0.1:4414/). The build writes to `mandelbrot/builds/viewer/`. The server opens `still-embed.html` and disables caching.
+## Browser
 
-Run `make verify-baseline` to compare the active files with a fresh build. With the server running, `python3 tools/verify-mandelbrot-viewer.py --url http://127.0.0.1:4414` also checks the HTTP assets and default launch.
+With the toolchain installed, run:
 
-## Controls handoff
+```sh
+make web
+```
 
-Edit [footer-ui.x](footer-ui.x) to change the footer, palette knobs, or info card. The browser builds these x2cui widgets into a separate WebAssembly module. Palette history lives in [footer.x](footer.x).
+This builds the viewer, serves it on loopback at port 4416 and opens one tab in your default browser. Press Control-C to stop the server. Use `make web PORT=4500` to select a different port. Use `make serve` to print the URL without opening a tab.
 
-[footer.js](web/footer.js) forwards browser input and applies control actions. [footer-host.c](web/footer-host.c) draws x2cui on the transparent WebGL 2 canvas. [still.html](web/still.html) supplies the matching accessible controls. The iframe and resize handle are in [still-embed.html](web/still-embed.html).
+`make web-build` builds the static site in `builds/viewer/`. Serve this directory over HTTP. Its index opens the resizable prototype. Open `still.html?page` for the full-page view. Links contain the camera and palette, and use the current host. Loopback links open on the same machine while the server runs. Serve the same files at an HTTPS URL to share views with other people.
 
-Run `make -C mandelbrot check-footer-shots` to compare the controls at 1094 × 688 and 480 × 320, plus the compact palette tray at 320 × 240. With Playwright available, `node mandelbrot/tests/footer-browser.cjs CANDIDATE_ORIGIN BASELINE_ORIGIN` compares the running viewer with a separately served build of `5ff9779`.
+## Source
 
-The render scheduler is in [still.js](web/still.js), the worker in [still-worker.js](web/still-worker.js), and the numerical kernel in [mandelbrot.x](mandelbrot.x).
-
-## Integrated improvements
-
-- [Palette recoloring](PALETTE-RECOLORING.md) uses saved escape samples.
-- [Interrupted-pan reuse](INTERRUPTED-VIEW.md) saves completed samples from the preceding view.
-- [Orbit checkpoints](ORBIT-CHECKPOINTS.md) let workers resume unfinished orbits on a matching grid.
-- [Adaptive pan previews](ADAPTIVE-PAN.md) add fresh coarse samples during motion. Releasing the pointer or pausing for 100 ms starts full detail, with an internal ceiling of 65,536.
-
-See the [archive index](../deprecated/README.md) for earlier applications, preserved builds, and comparison URLs.
+The initial import, tagged `mset-baseline`, is the exact `mandelbrot/` tree from [gwf/x2c-ux at ba2033a](https://github.com/gwf/x2c-ux/commit/ba2033afa973201c8d0aad7d5026ea9478dc95cf). The prototype remains in that repository. The standalone build uses installed tools and packages.
