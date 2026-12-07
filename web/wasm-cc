@@ -1,0 +1,2 @@
+#!/bin/sh
+exec emcc -fsigned-char -m64 -sSUPPORT_LONGJMP=emscripten -sUSE_SDL=2 "$@"

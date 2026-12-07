@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mandelbrot · Coarse preview blur</title>
+<style>
+  :root { color-scheme: dark; background: #101112; color: #e3e4e5; font: 14px/1.4 system-ui, sans-serif; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100svh; display: grid; place-content: center; }
+  main { position: relative; width: min(768px, 100vw); background: #101112; }
+  canvas { display: block; width: 100%; height: auto; aspect-ratio: 3 / 2; background: #101112; touch-action: none; cursor: var(--viewer-cursor, crosshair); }
+  main { overflow: clip; }
+  main:is(:fullscreen,.expanded) { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 2; }
+  main:is(:fullscreen,.expanded,.embedded,.page) canvas { width: 100%; height: 100%; }
+  body { background: #f5f5f4; }
+  main:not(:fullscreen,.expanded,.embedded,.page) { width: min(768px, calc(100vw - 32px)); border: 1px solid #242428; border-radius: 8px; }
+  main:is(.embedded,.page) { width: 100vw; height: 100dvh; }
+  body:has(main.page) { background: #101112; }
+  #controls-overlay { position: absolute; inset: 0; width: 100%; height: 100%; background: transparent; pointer-events: none; outline: none; }
+  .accessible { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #viewer-error:not(:empty) { position: absolute; top: 3rem; left: 8px; background: #171719; padding: 6px; }
+</style>
+<main>
+  <canvas width="768" height="512" tabindex="0" aria-label="Mandelbrot explorer" aria-describedby="gestures"></canvas>
+  <canvas id="controls-overlay" tabindex="-1" aria-hidden="true"></canvas>
+  <div class="accessible">
+    <span id="gestures">Drag to pan. Scroll or pinch to zoom. Drag the color strip to rotate the palette.</span>
+    <input class="zoom-slider" type="range" aria-label="Zoom depth" min="0" max="1" step=".001" value="0">
+    <button id="home">Fly home</button>
+    <button id="previous">Previous palette</button>
+    <button id="next">Next palette</button>
+    <input id="rotation" type="range" aria-label="Rotate palette" min="0" max="359" step="1">
+    <button id="tray" aria-controls="knobs" aria-expanded="false">Palette settings</button>
+    <div id="knobs" hidden>
+      <label>Stops <input id="stops" type="range" min="2" max="24" value="4"></label>
+      <label>Cycles <input id="cycles" type="range" min="1" max="10" step="1" value="3"></label>
+      <label>Phase <input id="phase" type="range" min="0" max="359"></label>
+      <label>Saturation <input id="saturation" type="range" max="200"></label>
+      <label>Contrast <input id="contrast" type="range" max="200"></label>
+      <label>Brightness <input id="brightness" type="range" max="200"></label>
+      <button id="cancel-palette">Cancel palette changes</button>
+      <button id="reset-palette">Restore opening values</button>
+      <button id="accept-palette">Accept palette changes</button>
+    </div>
+    <button id="fullscreen" aria-pressed="false">Enter fullscreen</button>
+    <button id="info" aria-controls="about" aria-expanded="false">About</button>
+    <section id="about" aria-label="About" hidden>
+      <h2>The Mandelbrot set</h2>
+      <p>Drag to pan. Scroll or pinch to zoom. Edit the color map at the bottom.</p>
+      <button id="post-view">Social post: share this view</button>
+      <button id="copy-link">Copy link: opens this view as a full page</button>
+      <button id="copy-embed">Copy embed: an iframe for your own page</button>
+      <button id="download-image">Download image: saves this view as a PNG</button>
+      <p>Made by <a id="author-link" href="https://flake.org" target="_blank" rel="noopener">GWF</a>
+        in <a id="x2c-link" href="https://x2c-lang.dev" target="_blank" rel="noopener">x2c</a>.</p>
+    </section>
+    <span id="rates"></span>
+    <button id="replay" hidden>Replay</button>
+    <section id="panel" aria-label="Rendering tweaks" hidden>
+      <label for="spacing">First preview spacing <select id="spacing"><option value="4">4 pixels</option><option value="8">8 pixels</option><option value="16">16 pixels</option><option value="32" selected>32 pixels</option></select></label>
+      <label for="updates">Final detail updates <select id="updates"><option>1</option><option>2</option><option>4</option><option>8</option><option selected>16</option></select></label>
+      <small>Each final pass uses this many updates across the view. Pixels near strong color changes tend to arrive earlier.</small>
+      <label for="fade">Detail fade <output for="fade">500 ms</output></label>
+      <input type="range" id="fade" min="0" max="1000" step="10" value="500">
+      <small>Successive updates blend together. An active fade continues when you zoom or reverse. A cached view appears immediately when no fade is active.</small>
+      <label for="blur">Preview blur <output for="blur">100%</output></label>
+      <input type="range" id="blur" min="0" max="200" step="5" value="100" aria-describedby="blur-help">
+      <small id="blur-help">Includes the coarse perimeter revealed by zooming out. Resized full-detail images also use browser filtering independently of this slider. 0% leaves hard cell edges. At 50%, neighboring colors blend across half a coarse cell. At 100% the blend spans a full cell. At 200% it uses a half-size copy.</small>
+      <label for="iterations">Iteration limit <select id="iterations"><option>512</option><option>2048</option><option>8192</option><option>16384</option><option>32768</option><option selected>65536</option></select></label>
+      <small>Changing a setting replays from a blank canvas. Zooming carries the visible image forward.</small>
+      <button type="button" id="defaults">Restore defaults</button>
+    </section>
+  </div>
+    <span role="alert" id="viewer-error"></span>
+</main>
+<script type="module" src="./still.js?preview=8"></script>
+</html>

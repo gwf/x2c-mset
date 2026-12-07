@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mandelbrot · interrupted-pan comparison</title>
+<style>
+  :root { color-scheme: dark; background: #171819; color: #eee; font: 14px system-ui,sans-serif; }
+  * { box-sizing: border-box; }
+  body { margin: 0; display: grid; height: 100dvh; grid-template-columns: repeat(2, minmax(0, 1fr)); justify-content: center; }
+  section { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); padding: 0 1px; }
+  header { min-height: 44px; display: flex; align-items: center; gap: 8px; justify-content: space-between; padding: 4px 8px; }
+  h2 { margin: 0; font-size: 14px; font-weight: 600; }
+  button { background: #303236; color: inherit; border: 1px solid #51545a; border-radius: 4px; padding: 5px 8px; cursor: pointer; }
+  iframe { width: 100%; height: 100%; border: 0; }
+</style>
+<section><header><h2>Prototype</h2><button>Restart at deep view</button></header><iframe title="Interrupted-view prototype" allowfullscreen></iframe></section>
+<section><header><h2>Palette baseline</h2><button>Restart at deep view</button></header><iframe title="Palette baseline" allowfullscreen></iframe></section>
+<script>
+  const view = '?iterations=65536#view=-0.5522696483636875,0.47275670058914804,1517637.661476397';
+  const urls = ['./candidate/still.html', './baseline/still.html'];
+  function sizePanes() {
+    document.body.style.gridTemplateColumns = 'repeat(2,' + Math.floor(document.documentElement.clientWidth / 2) + 'px)';
+  }
+  sizePanes();
+  window.addEventListener('resize', sizePanes);
+  document.querySelectorAll('section').forEach((pane, i) => {
+    const frame = pane.querySelector('iframe');
+    function restart() {
+      const fresh = frame.cloneNode(false);
+      fresh.src = urls[i] + view;
+      pane.querySelector('iframe').replaceWith(fresh);
+    }
+    pane.querySelector('button').addEventListener('click', restart);
+    restart();
+  });
+</script>
+</html>
