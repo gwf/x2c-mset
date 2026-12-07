@@ -1,0 +1,17 @@
+#ifndef MSET_MAC_H
+#define MSET_MAC_H
+#include <stdbool.h>
+#include <stdint.h>
+
+bool mset_palette(unsigned seed, unsigned count, unsigned contrast,
+                  unsigned char *colors, float *positions);
+typedef void (*mset_pinch_fn)(void *user, double x, double y, double factor);
+void *mset_install_pinch(void *window, mset_pinch_fn pinch, void *user);
+void mset_remove_pinch(void *monitor);
+void mset_fullscreen(void *window);
+bool mset_is_fullscreen(void *window);
+void mset_open_url(const char *url);
+void mset_copy_view(const char *fragment, bool embed);
+void mset_save_image(const void *pixels, int width, int height);
+void mset_post(void *window, const char *fragment, const void *pixels, int width, int height);
+#endif

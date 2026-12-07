@@ -1,4 +1,3 @@
-#ifdef MANDELBROT_WEB
 #include <stdlib.h>
 #include <math.h>
 
@@ -56,4 +55,3 @@ void mandelbrot_footer_step(int direction, unsigned seed) {
   }
   current = current->next;
 }
-#endif

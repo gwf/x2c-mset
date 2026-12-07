@@ -7,7 +7,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("directory", type=Path)
+parser.add_argument("directory", type=Path, nargs="?", default=Path(__file__).resolve().parent)
 parser.add_argument("--port", type=int, default=4416)
 parser.add_argument("--open", action="store_true")
 args = parser.parse_args()

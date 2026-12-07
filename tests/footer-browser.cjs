@@ -1,8 +1,8 @@
-// Run against the current viewer and a separately served pre-footer main.
+// Pass a second origin to compare navigation pixels with the frozen prototype.
 const {chromium} = require('playwright');
 const assert = require('node:assert/strict');
 const [candidate, baseline] = process.argv.slice(2);
-if (!candidate || !baseline) throw Error('Pass the candidate and baseline HTTP origins.');
+if (!candidate) throw Error('Pass the viewer URL and an optional baseline URL.');
 
 // Both viewers use the same colors for the navigation pixel comparisons.
 async function comparisonPalette(frame) {
@@ -247,14 +247,15 @@ async function pinch(browser, origin, testFooter) {
   const browser = await chromium.launch({channel:'chrome'});
   try {
     for (const ratio of [1,2]) {
-      const before = await probe(browser,baseline,ratio,false);
+      const before = baseline && await probe(browser,baseline,ratio,false);
       const after = await probe(browser,candidate,ratio,true);
-      assert.deepEqual(after,before);
-      console.log('Matched launch, pan and wheel cameras and RGBA at DPR',ratio);
+      if (before) assert.deepEqual(after,before);
+      console.log('Checked launch, footer, pan and wheel at DPR',ratio);
     }
     await footerMotion(browser,candidate);
     console.log('Verified eased entry, exit, reversal and reduced motion.');
-    assert.deepEqual(await pinch(browser,candidate,true),await pinch(browser,baseline,false));
-    console.log('Matched the touch pinch and settled pixels at the default iteration ceiling.');
+    const touch = await pinch(browser,candidate,true);
+    if (baseline) assert.deepEqual(touch,await pinch(browser,baseline,false));
+    console.log('Checked touch pinch at the default iteration ceiling.');
   } finally { await browser.close(); }
 })().catch(error => {console.error(error);process.exitCode=1;});

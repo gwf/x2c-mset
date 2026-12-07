@@ -149,7 +149,6 @@ const Fractal mandelbrot = {
   .home_height = 3.0,
 };
 
-#ifdef MANDELBROT_WEB
 // The sampling worker links the same numerical implementation as the viewer.
 void mandelbrot_region(float *samples, double real, double imaginary, double scale,
                        int width, int height, int guard, int first, int last,
@@ -363,5 +362,3 @@ void mandelbrot_refine_grid_region(float *samples, double sample_x, double sampl
                       sample_x + 0.5, scale, iterations);
   }
 }
-
-#endif

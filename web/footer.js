@@ -81,7 +81,7 @@ export async function mountFooter(viewport, setPalette, magnification) {
     const frame = new URL('still.html', page);
     frame.hash = page.hash;
     return '<iframe src="' + frame.href + '" title="Mandelbrot viewer" width="640" height="427"' +
-      ' style="border:0" allow="fullscreen" allowfullscreen></iframe>';
+      ' style="border:0" allow="fullscreen; clipboard-write; web-share" allowfullscreen></iframe>';
   }
   // A PNG of the visible image at its canvas resolution. Saturation and
   // brightness are a CSS filter on the canvas, so apply them to the copy.

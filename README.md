@@ -1,19 +1,61 @@
 # mset
 
-An interactive Mandelbrot viewer written in x2c. Drag to pan, scroll or pinch to zoom, and use the footer to change the palette. Open the info card to copy a view link, copy an iframe, save the visible image, or prepare a social post.
+Explore the Mandelbrot set in a native macOS window or a browser. Drag to pan, scroll or pinch to zoom, and use the footer to change the palette. The info card lets you copy a view link, copy an iframe, save the visible fractal as a PNG, or prepare a social post.
 
-## Browser
+## Run a download
 
-With the toolchain installed, run:
+Download the native app or the static web viewer from the [private releases](https://github.com/gwf/x2c-mset/releases).
+
+- **macOS.** Unzip the native download and open `mset.app`. The executable inside the bundle is named `mset`.
+- **Browser.** Unzip `mset-web.zip`. From the extracted `mset-web` folder, run `python3 serve.py --open`. This starts a local server and opens one tab. Press Control-C to stop it.
+
+## Run from source
+
+With the toolchain installed, run either command from the repository root.
+
+| Command | Result |
+| --- | --- |
+| `make web` | Build the Wasm viewer, start the loopback server on port 4416, and open one tab in the default browser. |
+| `make run` | Build and launch the native x2cui application on macOS. |
+
+`make native` builds `builds/mset.app` and the command-line entry point `builds/mset`. The native app uses the x2c orbit sampler, palette coloring, and footer. It evaluates the shared palette generator with the system JavaScriptCore framework. Rendering and input run locally without a web server.
+
+`make web-build` writes the static viewer to `builds/viewer/`. Serve this directory over HTTP. Its index opens the resizable prototype. Open `still.html?page` for the full-page view. The viewer uses WebAssembly Memory64, Web Workers, and WebGL 2. We test with Chrome.
+
+### Share a view
+
+A copied link or iframe carries the camera coordinates, magnification, and palette settings. The web viewer uses its current URL. The native app uses `http://127.0.0.1:4416/` by default. Local links work on the same machine while the server is running.
+
+To use a different port, run `make web PORT=4500`. Then launch native with `MSET_VIEWER_URL=http://127.0.0.1:4500/ make run`. For links other people can open, serve the same static files over HTTPS and set `MSET_VIEWER_URL` to that directory URL, including its trailing slash. PNG export works offline in the native app.
+
+### Install the build tools
+
+On macOS, the build uses Apple Command Line Tools, Git, Make, Python 3, Node.js, and Emscripten with `emcc` and `emar` on PATH. The browser build also uses SDL2 through Emscripten. The first build downloads this port. The tested compiler versions are x2c 0.16.3 and Emscripten 6.0.13-git.
+
+The Makefile defaults to `~/.local/x2c`. If that installation already contains x2cui for native and Wasm plus the Wasm x2c runtime, use it directly. To build the prerequisites in a new private prefix, run:
 
 ```sh
+tools/build-toolchain "$PWD/builds/toolchain"
+export X2C_HOME="$PWD/builds/toolchain"
 make web
 ```
 
-This builds the viewer, serves it on loopback at port 4416 and opens one tab in your default browser. Press Control-C to stop the server. Use `make web PORT=4500` to select a different port. Use `make serve` to print the URL without opening a tab.
+The setup script builds x2c and both x2cui targets from x2c revision `dc79240c51daa27ecd445f3e06abdd2cde8562e6`. The x2cui dependency manifest pins CUI at `532c9c23fcbc`. Use a new destination directory for each install. No sibling source checkout is required.
 
-`make web-build` builds the static site in `builds/viewer/`. Serve this directory over HTTP. Its index opens the resizable prototype. Open `still.html?page` for the full-page view. Links contain the camera and palette, and use the current host. Loopback links open on the same machine while the server runs. Serve the same files at an HTTPS URL to share views with other people.
+## Verify and package
 
-## Source
+On macOS with Google Chrome installed, run:
 
-The initial import, tagged `mset-baseline`, is the exact `mandelbrot/` tree from [gwf/x2c-ux at ba2033a](https://github.com/gwf/x2c-ux/commit/ba2033afa973201c8d0aad7d5026ea9478dc95cf). The prototype remains in that repository. The standalone build uses installed tools and packages.
+```sh
+npm ci
+make check
+make dist
+```
+
+The checks exercise native sampling after interrupted pans, deep zoom, native/Wasm pixel equality, palette controls, saved links, a cross-origin iframe, exported PNG pixels, and the desktop social-post payload. The footer checks compare eight images against the frozen references. To compare browser navigation pixels with a separately running prototype, pass its origin as `BASELINE_URL` to `make check`.
+
+`make dist` writes the macOS app and static web ZIPs to `builds/dist/`. Each includes third-party notices. `make serve` runs the source build without opening a browser.
+
+## Baseline
+
+Tag `mset-baseline` preserves the exact `mandelbrot/` tree from [gwf/x2c-ux at ba2033a](https://github.com/gwf/x2c-ux/commit/ba2033afa973201c8d0aad7d5026ea9478dc95cf), including its historical experiment notes and benchmarks. The project license will be selected before public release.
