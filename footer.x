@@ -20,21 +20,6 @@ MapSettings *mandelbrot_footer_state(void) {
   return &current->values;
 }
 
-static unsigned pad_value(double position, unsigned low, unsigned high) {
-  return low + (unsigned)round(fmin(1, fmax(0, position)) * (high - low));
-}
-
-void mandelbrot_footer_pad(int tone, double x, double y) {
-  if (!isfinite(x) || !isfinite(y)) return;
-  if (tone) {
-    current->values.contrast = pad_value(x, 0, 200);
-    current->values.brightness = pad_value(y, 0, 200);
-  } else {
-    current->values.stops = pad_value(x, 2, 24);
-    current->values.saturation = pad_value(y, 0, 200);
-  }
-}
-
 void mandelbrot_footer_rotate(int degrees) {
   current->values.rotation = (degrees % 360 + 360) % 360;
 }

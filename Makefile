@@ -14,7 +14,7 @@ STILL_OUTPUT ?= builds/viewer
 PORT ?= 4416
 X2C := $(X2C_HOME)/bin/x2c
 .DEFAULT_GOAL := build
-SOURCES := mandelbrot.x fractal.x palettes.x footer.x
+SOURCES := mandelbrot.x palettes.x footer.x
 ASSETS := still-embed.html still.html still.js still-worker.js palette-images.js footer.js palettes.js PALETTE-LICENSES.txt
 LIB := builds/obj/wasm/libmandelbrot.a
 FLAGS := -O2 --no-entry $(LIB) "$(WASM_RUNTIME)" -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=1 -sEXPORT_ES6=1
@@ -84,7 +84,7 @@ APP := builds/mset.app/Contents
 
 # Wasm rounds multiply and add separately in the orbit iteration.
 NATIVE_FLAGS := -O2 -Xcc -ffp-contract=off -I "$(NATIVE_CUI)" --c-include-dir "$(NATIVE_CUI)" --c-include-dir "$(CURDIR)/native"
-NATIVE_SOURCES := native/render.x mandelbrot.x fractal.x palettes.x footer.x footer-ui.x
+NATIVE_SOURCES := native/render.x mandelbrot.x palettes.x footer.x footer-ui.x
 
 .PHONY: native run
 native: builds/mset $(APP)/Info.plist $(APP)/Resources/licenses/PALETTE-LICENSES.txt

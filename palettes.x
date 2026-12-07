@@ -1,16 +1,7 @@
 import "x2cui" with Ui;
 #include <math.h>
 
-enum { PALETTE_MIN_SIZE = 2, PALETTE_SIZE = 12, PALETTE_MAX_SIZE = 24 };
 const double PALETTE_CYCLES_PER_OCTAVE = 0.125;
-
-// The native viewer uses an evenly spaced palette.
-static const cui_color default_colors[PALETTE_SIZE] = {
-  {67, 64, 125, 255}, {64, 49, 151, 255}, {31, 99, 194, 255},
-  {16, 162, 175, 255}, {108, 206, 165, 255}, {232, 202, 78, 255},
-  {234, 202, 158, 255}, {244, 152, 58, 255}, {237, 91, 103, 255},
-  {181, 65, 154, 255}, {143, 120, 224, 255}, {80, 53, 156, 255}
-};
 
 static cui_color mix_color(cui_color a, cui_color b, double weight) {
   return (cui_color){
@@ -18,10 +9,6 @@ static cui_color mix_color(cui_color a, cui_color b, double weight) {
     (unsigned char)(a.g + weight * (b.g - a.g) + 0.5),
     (unsigned char)(a.b + weight * (b.b - a.b) + 0.5), 255
   };
-}
-
-const cui_color *default_palette(void) {
-  return default_colors;
 }
 
 void colorize_cyclic(cui_color *pixels, const float *escapes, size_t count,
