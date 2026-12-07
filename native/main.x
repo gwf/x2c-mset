@@ -6,9 +6,10 @@ import "x2cui" with App, Ui;
 
 typedef struct Explorer {
   Raster raster;
+  Ui ui;
   cui_texture texture;
   int texture_width, texture_height;
-  bool upload, dragging, inside;
+  bool upload, dragging, inside, keyboard_controls;
   cui_vec2 pointer, down;
   double last_click, last_input, reveal, density;
   double real, imaginary, zoom;
@@ -35,7 +36,7 @@ static bool over_controls(Explorer *e) {
 static void zoom_at(Explorer *e, double factor) {
   Camera c = e->raster.camera;
   if (!c.width) return;
-  double next = fmax(1, e->zoom * factor);
+  double next = fmin(DBL_MAX, fmax(1, e->zoom * factor));
   double shift = c.scale * (1 - e->zoom / next);
   seek(e, e->real + (e->pointer.x * e->density - c.width * .5) * shift,
        e->imaginary - (e->pointer.y * e->density - c.height * .5) * shift, next);
@@ -45,13 +46,17 @@ static void pinch_at(void *user, double x, double y, double factor) {
   Explorer *e = user;
   e->pointer = (cui_vec2){x, y};
   e->inside = true;
-  if (e->density && !over_controls(e)) zoom_at(e, factor);
+  if (e->density && !over_controls(e)) {
+    zoom_at(e, factor);
+    cui_request_redraw(e->ui);
+  }
 }
 
 static bool viewer_input(Ui ui, const cui_input_event *ev, void *user) {
   Explorer *e = user;
   switch (ev->kind) {
   case CUI_INPUT_MOUSE_MOVE: {
+    e->keyboard_controls = false;
     if (e->dragging) {
       double scale = e->raster.camera.scale * e->density;
       seek(e, e->real - (ev->position.x - e->pointer.x) * scale,
@@ -83,6 +88,9 @@ static bool viewer_input(Ui ui, const cui_input_event *ev, void *user) {
       zoom_at(e, exp2(fmax(-4, fmin(4, ev->delta.y * .25))));
       return true;
     }
+    break;
+  case CUI_INPUT_KEY:
+    if (ev->down && ev->key == CUI_KEY_TAB) e->keyboard_controls = true;
     break;
   case CUI_INPUT_MOUSE_LEAVE:
     e->inside = false;
@@ -132,12 +140,12 @@ static void advance_flight(Explorer *e, double now) {
 }
 
 int main(void) {
-  App app = auto App.open(title:"mset",width:768,height:512,min_width:320,min_height:240);
+  App app = auto App.open(title: "mset", width: 768, height: 512, min_width: 320, min_height: 240);
   app.set_title_visible(false);
   Ui ui = app.ui();
   ui.set_theme(CUI_THEME_DARK);
   void *window = cui_app_native_window(app);
-  Explorer viewer = {0};
+  Explorer viewer = {.ui = ui};
   Explorer *e = &viewer;
   e->real = round(-.552269972639047 * 0x1p35) / 0x1p35;
   e->imaginary = round(.472756529840722 * 0x1p35) / 0x1p35;
@@ -148,7 +156,7 @@ int main(void) {
   void *pinch = mset_install_pinch(window, pinch_at, e);
   defer mset_remove_pinch(pinch);
   ui.set_input_hook(viewer_input, e);
-  defer ui.set_input_hook(NULL,NULL);
+  defer ui.set_input_hook(NULL, NULL);
   defer raster_close(&e->raster);
   defer ui.image_destroy(e->texture);
   while (app.frame()) {
@@ -189,19 +197,23 @@ int main(void) {
       if (!e->texture || w != e->texture_width || h != e->texture_height) {
         ui.image_destroy(e->texture);
         e->texture = ui.image_create(w, h, e->raster.pixels);
+        if (!e->texture) {
+          fprintf(stderr, "Could not allocate the display texture.\n");
+          return 1;
+        }
         e->texture_width = w;
         e->texture_height = h;
       } else
         cui_image_update(ui, e->texture, 0, 0, w, h, e->raster.pixels, w * 4);
       e->upload = false;
     }
-    bool show = (e->inside && e->pointer.y >= size.y - 58) || (footer_popup() & 2);
+    bool show = (e->inside && e->pointer.y >= size.y - 58) || (footer_popup() & 2) || e->keyboard_controls;
     double change = fmin(1, cui_delta_time(ui) / .16);
     e->reveal = show ? fmin(1, e->reveal + change) : fmax(0, e->reveal - change);
-    double max_zoom = home / centered_camera(w, h, e->deep_real, e->deep_imaginary, 0).scale;
+    double max_zoom = fmin(DBL_MAX, home / centered_camera(w, h, e->deep_real, e->deep_imaginary, 0).scale);
     double depth = log(e->zoom) / log(max_zoom);
     footer_stats(0, e->zoom, DETAIL_LIMIT, depth, 0, mset_is_fullscreen(window), e->zoom <= 1);
-    ui.box (dir:stack,width:fill,height:fill,pad:0) {
+    ui.box (dir: stack, width: fill, height: fill, pad: 0) {
       ui.canvas("fractal", fill, fill, paint, e, 0);
       footer_draw(ui, size.x, size.y, e->reveal);
     }

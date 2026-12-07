@@ -6,7 +6,7 @@ Explore the Mandelbrot set in a native macOS window or a browser. Drag to pan, s
 
 Download the native app or the static web viewer from the [private releases](https://github.com/gwf/x2c-mset/releases).
 
-- **macOS.** Unzip the native download and open `mset.app`. The executable inside the bundle is named `mset`.
+- **macOS.** Unzip the native download and open `mset.app`. The executable inside the bundle is named `mset`. The private preview uses an ad hoc signature.
 - **Browser.** Unzip `mset-web.zip`. From the extracted `mset-web` folder, run `python3 serve.py --open`. This starts a local server and opens one tab. Press Control-C to stop it.
 
 ## Run from source

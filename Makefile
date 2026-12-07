@@ -88,6 +88,7 @@ NATIVE_SOURCES := native/render.x mandelbrot.x fractal.x palettes.x footer.x foo
 
 .PHONY: native run
 native: builds/mset $(APP)/Info.plist $(APP)/Resources/licenses/PALETTE-LICENSES.txt
+	@codesign --verify --strict builds/mset.app 2>/dev/null || codesign --force --sign - --timestamp=none builds/mset.app
 
 builds/mset: $(APP)/MacOS/mset
 	ln -sf mset.app/Contents/MacOS/mset "$@"
