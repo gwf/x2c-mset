@@ -6,7 +6,7 @@
 
 static cui_gl_renderer *renderer;
 static cui_ctx *controls;
-extern void footer_draw(cui_ctx *ui, float width, float height, float reveal);
+extern void footer_web_draw(cui_ctx *ui, float width, float height, float reveal);
 
 int footer_init(void) {
     EmscriptenWebGLContextAttributes attrs;
@@ -28,7 +28,7 @@ float footer_frame(float w, float h, float ratio, float dt, float reveal, int re
     cui_set_viewport(controls, w, h, ratio);
     cui_set_reduced_motion(controls, reduced_motion);
     cui_begin_frame(controls, dt);
-    footer_draw(controls, w, h, reveal);
+    footer_web_draw(controls, w, h, reveal);
     cui_end_frame(controls);
     glClearColor(0,0,0,0);
     glClear(GL_COLOR_BUFFER_BIT);

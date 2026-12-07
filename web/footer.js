@@ -19,14 +19,14 @@ const sharedPalette = (() => {
 const keys = ['', 'Tab', 'Enter', 'Escape', 'Backspace', 'Delete', ' ', 'ArrowLeft',
   'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'];
 
-export async function mountFooter(viewport, setPalette, magnification) {
+export async function mountFooter(viewport, setPalette) {
   const byId = id => document.getElementById(id);
   const overlay = byId('controls-overlay'), canvas = viewport.querySelector('canvas');
   const elements = names.map(name => name === 'depth' ? viewport.querySelector('.zoom-slider') : byId(name));
   const wasm = await createFooter({canvas: overlay});
   if (!wasm._footer_init()) throw Error('Could not initialize the WebGL 2 controls.');
   const test = new URLSearchParams(location.search).has('test');
-  let lastStats, paletteKey, expanded = false, popup = 0;
+  let lastView, paletteKey, expanded = false, popup = 0;
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let revealPhase = 0, revealTarget = false;
   let layoutFrames = 0;
@@ -59,15 +59,13 @@ export async function mountFooter(viewport, setPalette, magnification) {
     setPalette({seed, stops, cycles, contrast, phase: (360 - angle) % 360});
   }
   function refresh() {
-    const zoom = magnification(), limit = Number(byId('iterations').value);
-    const values = [parseInt(byId('rates').textContent) || 0, zoom, limit,
-      depth.valueAsNumber, 0, Number(byId('fullscreen').getAttribute('aria-pressed') === 'true'),
-      Number(byId('home').getAttribute('aria-label') === 'Fly back to deepest view')];
-    if (lastStats && values.every((v,i) => v === lastStats[i])) return;
-    const visible = !lastStats || values.some((v,i) => v !== lastStats[i] && i > 2);
-    lastStats = values;
-    wasm._footer_stats(...values);
-    if (visible) schedule();
+    const view = [depth.valueAsNumber,
+      byId('fullscreen').getAttribute('aria-pressed') === 'true',
+      byId('home').getAttribute('aria-label') === 'Fly back to deepest view'];
+    if (lastView && view.every((value, i) => value === lastView[i])) return;
+    lastView = view;
+    wasm._footer_set_view(...view);
+    schedule();
   }
   // Both share forms carry the current view and palette. A link opens the
   // full-page viewer. Any page that frames still.html shows it in embedded mode.
@@ -145,11 +143,11 @@ export async function mountFooter(viewport, setPalette, magnification) {
       const el = elements[id], name = names[id];
       if (name === 'previous' || name === 'next') step(name === 'previous' ? -1 : 1);
       else if (paletteNames.includes(name) || name === 'reset-palette') {refreshPalette(); schedule();}
-      else if (el.type === 'range') {
+      else if (name === 'depth') {
         // CUI can normalize a float to its step on a layout-only frame.
         // A seek must originate from a change to the browser control value.
         const previous = el.value;
-        el.value = wasm._footer_value(id);
+        el.value = wasm._footer_depth();
         if (el.value === previous) continue;
         emit(el,'input');
         if (pointer !== undefined) slider = el;

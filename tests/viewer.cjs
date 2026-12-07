@@ -94,7 +94,7 @@ async function pixelHash(frame) {
     const download = await pending;
     const png = await fs.readFile(await download.path());
     assert.match(download.suggestedFilename(),/\.png$/);
-    await page.evaluate(async bytes => {
+    const filteredHash = await page.evaluate(async bytes => {
       const image = await createImageBitmap(new Blob([Uint8Array.from(bytes)],{type:'image/png'}));
       const source=document.querySelector('canvas');
       const ctx=new OffscreenCanvas(source.width,source.height).getContext('2d');
@@ -104,7 +104,11 @@ async function pixelHash(frame) {
       ctx.filter='none'; ctx.drawImage(image,0,0);
       const actual=ctx.getImageData(0,0,source.width,source.height).data;
       if (!expected.every((v,i) => actual[i]===v)) throw Error('PNG differs from the filtered canvas');
+      return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', actual)),
+        x => x.toString(16).padStart(2,'0')).join('');
     },Array.from(png));
+    const filteredNative = await fs.readFile('builds/checks/native-filtered.rgba');
+    assert.equal(filteredHash, createHash('sha256').update(filteredNative).digest('hex'), 'native and browser filtered RGBA');
     await page.locator('#post-view').press('Enter');
     await page.waitForFunction(() => window.compose && window.postImage?.type==='image/png');
     assert.equal(await page.evaluate(() => new URL(window.compose).host),'x.com');

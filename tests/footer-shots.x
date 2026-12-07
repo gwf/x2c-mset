@@ -1,19 +1,14 @@
-// Draw the production controls with a fixed palette, camera, and frame rate.
+// Draw the production controls with a fixed palette and camera.
 import "x2cui" with Offscreen, Ui;
 #include "../footer-ui.x"
 
 int main(int argc, char **argv) {
   if (argc != 2) return 1;
-  unsigned char *colors = footer_colors();
-  float *positions = footer_positions();
+  ColorRamp ramp = {.count = DEFAULT_STOPS};
   for (int i = 0; i < DEFAULT_STOPS; i++) {
-    positions[i] = (float)i / DEFAULT_STOPS;
-    colors[4*i] = (i*53) % 256;
-    colors[4*i+1] = (i*23) % 256;
-    colors[4*i+2] = 255-i*15;
-    colors[4*i+3] = 255;
+    ramp.positions[i] = (float)i / DEFAULT_STOPS;
+    ramp.colors[i] = (cui_color){(i*53) % 256, (i*23) % 256, 255-i*15, 255};
   }
-  footer_set_ramp_count(DEFAULT_STOPS);
   const int widths[] = {1094,480,320};
   const int heights[] = {688,320,240};
   for (int layout = 0; layout < 3; layout++) {
@@ -24,10 +19,10 @@ int main(int argc, char **argv) {
       Ui ui = screen.ui();
       ui.set_viewport(width,height,1);
       ui.set_theme(CUI_THEME_DARK);
-      footer_stats(60,2.4e6,65536,.65,0,0,0);
+      footer_set_view(.65, false, false);
       for (int i = 0; i < 45; i++) {
         screen.begin();
-        footer_draw(ui,width,height,1);
+        footer_draw(ui, (cui_vec2){width, height}, 1, ramp);
         if (i == 1 && (shot == 1 || shot == 2)) footer_adjust(shot == 1 ? TRAY : INFO,0);
         screen.end();
       }

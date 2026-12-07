@@ -304,7 +304,6 @@ function updateRates() {
   const now = performance.now();
   const fps = Math.round(1000 * drawnFrames / Math.max(1, now - rateStart));
   document.querySelector('#rates').textContent = fps + ' FPS';
-  controls?.refresh();
   drawnFrames = 0;
   rateStart = now;
 }
@@ -1314,7 +1313,6 @@ function syncControls() {
   for (const [id, value] of Object.entries(settings)) document.getElementById(id).value = String(value);
   panel.querySelector('output[for=fade]').value = fade.value + ' ms';
   panel.querySelector('output[for=blur]').value = settings.blur + '%';
-  controls?.refresh();
 }
 function applySettings() {
   const oldLimit = settings.iterations;
@@ -1412,5 +1410,5 @@ if (query.has('test')) window.mandelbrotPalette = {
   replaySamePalette: () => paletteImages.recolor(palette),
   diagnostics: () => ({...paletteImages.diagnostics(), orbitBytes: orbitCache?.bytes ?? 0, resumedOrbits, terminalOrbits, reusedPoints, interruptedBytes: (collecting ?? interrupted)?.tags.byteLength * 5 || 0, generation, fading: !!activeFade, camera: {...camera}, palettePending: !!paletteFrame}),
 };
-mountFooter(viewport, changePalette, () => homeScale / camera.scale).then(host => { controls = host; }).catch(error => { errorNotice.textContent = 'Palette controls failed: ' + error.message; });
+mountFooter(viewport, changePalette).then(host => { controls = host; }).catch(error => { errorNotice.textContent = 'Palette controls failed: ' + error.message; });
 render(false);

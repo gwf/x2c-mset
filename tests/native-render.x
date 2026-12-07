@@ -8,9 +8,9 @@ static void _require(bool condition, const char *message) {
   exit(1);
 }
 
-static void _settle(Raster &r) {
+static void _settle(Raster &r, const MapSettings &s, const ColorRamp &ramp) {
   while (r.step)
-    raster_batch(&r);
+    r.batch(s, ramp);
   Camera c = r.camera;
   int count = c.width * c.height;
   float *expected = malloc(count * sizeof *expected);
@@ -23,45 +23,59 @@ static void _settle(Raster &r) {
 }
 
 int main(int argc, char **argv) {
-  _require(argc == 2, "expected an RGBA output path");
+  _require(argc == 2 || argc == 3, "expected an RGBA path and an optional filtered RGBA path");
   Raster r = {0};
-  _require(raster_palette(&r), "could not generate palette");
+  defer r.close();
+  MapSettings s = {.stops = DEFAULT_STOPS, .cycles = DEFAULT_CYCLES, .saturation = 100,
+                   .brightness = 100, .contrast = 100};
+  ColorRamp ramp = {0};
+  _require(ramp.generate(s), "could not generate palette");
   double scale = home_scale(320, 240) / 16;
   Camera c = centered_camera(320, 240, -.738, .135, scale);
-  _require(raster_view(&r, c), "could not set camera");
+  _require(r.set_view(c), "could not set camera");
   while (r.step > 4)
-    raster_batch(&r);
+    r.batch(s, ramp);
   for (int i = 0; i < 20; i++)
-    raster_batch(&r);
+    r.batch(s, ramp);
   c.left += 7;
   c.top -= 3;
-  _require(raster_view(&r, c), "could not set camera");
+  _require(r.set_view(c), "could not set camera");
   c.left -= 3;
   c.top += 2;
-  _require(raster_view(&r, c), "could not set camera");
+  _require(r.set_view(c), "could not set camera");
   int retained = 0;
   for (int i = 0; i < c.width * c.height; i++)
     retained += r.exact[i];
   _require(retained > 0 && retained < c.width * c.height, "pan did not retain a partial view");
-  _settle(r);
+  _settle(r, s, ramp);
   // Reopen one fixed camera with a chosen palette for the browser comparison.
   c = centered_camera(320, 240, -.738, .135, scale);
-  _require(raster_view(&r, c), "could not set camera");
-  _settle(r);
-  MapSettings *s = mandelbrot_footer_state();
-  s->seed = 42;
-  s->rotation = 90;
-  s->stops = 6;
-  s->cycles = 4;
-  _require(raster_palette(&r), "could not generate palette");
+  _require(r.set_view(c), "could not set camera");
+  _settle(r, s, ramp);
+  s.seed = 42;
+  s.rotation = 90;
+  s.stops = 6;
+  s.cycles = 4;
+  _require(ramp.generate(s), "could not generate palette");
+  r.recolor(s, ramp);
   _require(r.step == 0, "recolor restarted sampling");
-  File out = File.open(argv[1], "wb");
-  _require(out.write_all(r.pixels, (size_t)c.width * c.height * sizeof *r.pixels), "could not write RGBA");
-  _require(out.close() == 0, "could not close RGBA file");
+  _write_rgba(r, argv[1]);
+  if (argc == 3) {
+    s.saturation = 50;
+    s.brightness = 120;
+    r.recolor(s, ramp);
+    _write_rgba(r, argv[2]);
+  }
   Camera deep = centered_camera(198, 131, -.552269972639047, .472756529840722, 0x1p-35);
-  _require(raster_view(&r, deep), "could not set deep camera");
-  _settle(r);
-  raster_close(&r);
+  _require(r.set_view(deep), "could not set deep camera");
+  _settle(r, s, ramp);
   puts("Matched single-pass samples after two interrupted pans and at deep zoom.");
   return 0;
+}
+
+static void _write_rgba(const Raster &r, const char *path) {
+  File out = File.open(path, "wb");
+  size_t size = (size_t)r.camera.width * r.camera.height * sizeof *r.pixels;
+  _require(out.write_all(r.pixels, size), "could not write RGBA");
+  _require(out.close() == 0, "could not close RGBA file");
 }

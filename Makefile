@@ -14,7 +14,7 @@ STILL_OUTPUT ?= builds/viewer
 PORT ?= 4416
 X2C := $(X2C_HOME)/bin/x2c
 .DEFAULT_GOAL := build
-SOURCES := mandelbrot.x palettes.x footer.x
+SOURCES := mandelbrot.x palettes.x
 ASSETS := still-embed.html still.html still.js still-worker.js palette-images.js footer.js palettes.js PALETTE-LICENSES.txt
 LIB := builds/obj/wasm/libmandelbrot.a
 FLAGS := -O2 --no-entry $(LIB) "$(WASM_RUNTIME)" -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=1 -sEXPORT_ES6=1
@@ -51,16 +51,16 @@ $(STILL_OUTPUT)/sampler.wasm: $(SOURCES) Makefile web/wasm-cc $(WASM_RUNTIME) $(
 	"$(WASM_CC)" $(FLAGS) -sENVIRONMENT=worker -sEXPORTED_FUNCTIONS=$(SAMPLER) \
 	  -sEXPORTED_RUNTIME_METHODS=HEAPF32,HEAPF64,HEAPU8 -o "$(STILL_OUTPUT)/sampler.js"
 
-FOOTER_UI_EXPORTS := _footer_init,_footer_frame,_footer_pointer,_footer_key,_footer_mirror_focus,_footer_scroll,_footer_leave,_footer_focus,_footer_set_ramp_count,_footer_colors,_footer_positions,_footer_stats,_footer_adjust,_footer_value,_footer_popup,_footer_over_panel,_footer_over_info,_footer_bounds,_footer_events,_footer_post_notice,_mandelbrot_footer_state,_mandelbrot_footer_step
+FOOTER_UI_EXPORTS := _footer_init,_footer_frame,_footer_pointer,_footer_key,_footer_mirror_focus,_footer_scroll,_footer_leave,_footer_focus,_footer_set_ramp_count,_footer_colors,_footer_positions,_footer_set_view,_footer_adjust,_footer_depth,_footer_popup,_footer_over_panel,_footer_over_info,_footer_bounds,_footer_events,_footer_post_notice,_mandelbrot_footer_state,_mandelbrot_footer_step
 ifeq ($(wildcard $(STILL_OUTPUT)/footer-ui.js),)
 $(STILL_OUTPUT)/footer-ui.wasm: force-link
 endif
-$(STILL_OUTPUT)/footer-ui.wasm: footer-ui.x footer.x web/footer-host.c web/wasm-cc Makefile $(WASM_RUNTIME) $(X2C) $(WASM_PACKAGES)/x2cui/wasm/lib/libx2cui.a $(WASM_PACKAGES)/x2cui/wasm/lib/libcui.a
+$(STILL_OUTPUT)/footer-ui.wasm: web/footer-bridge.x footer-ui.x footer.x palettes.x web/footer-host.c web/wasm-cc Makefile $(WASM_RUNTIME) $(X2C) $(WASM_PACKAGES)/x2cui/wasm/lib/libx2cui.a $(WASM_PACKAGES)/x2cui/wasm/lib/libcui.a
 	mkdir -p "$(STILL_OUTPUT)" "builds/obj/wasm/footer-ui"
 	"$(X2C)" build --kind static-library -O2 \
 	  --package-dir "$(WASM_PACKAGES)" --cc "$(WASM_CC)" --ar emar --meta-cc cc \
 	  -I "$(WASM_CUI_INCLUDE)" --c-include-dir "$(WASM_CUI_INCLUDE)" \
-	  --build-dir "builds/obj/wasm/footer-ui" --output "builds/obj/wasm/libfooter-ui.a" footer-ui.x footer.x
+	  --build-dir "builds/obj/wasm/footer-ui" --output "builds/obj/wasm/libfooter-ui.a" web/footer-bridge.x footer-ui.x footer.x palettes.x
 	"$(WASM_CC)" -O2 --no-entry -I "$(WASM_CUI_INCLUDE)" web/footer-host.c "builds/obj/wasm/libfooter-ui.a" \
 	  "$(WASM_PACKAGES)/x2cui/wasm/lib/libx2cui.a" "$(WASM_PACKAGES)/x2cui/wasm/lib/libcui.a" "$(WASM_RUNTIME)" \
 	  -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web -sMAX_WEBGL_VERSION=2 \
@@ -73,7 +73,7 @@ footer-shots:
 	mkdir -p builds/footer-shots
 	"$(X2C)" build --package-dir "$(WASM_PACKAGES)" \
 	  -I "$(NATIVE_CUI)" --c-include-dir "$(NATIVE_CUI)" --build-dir builds/obj/footer-shots \
-	  --output builds/footer-shots/render tests/footer-shots.x footer-ui.x footer.x
+	  --output builds/footer-shots/render tests/footer-shots.x footer-ui.x footer.x palettes.x
 	builds/footer-shots/render builds/footer-shots
 
 check-footer-shots: footer-shots
@@ -84,7 +84,8 @@ APP := builds/mset.app/Contents
 
 # Wasm rounds multiply and add separately in the orbit iteration.
 NATIVE_FLAGS := -O2 -Xcc -ffp-contract=off -I "$(NATIVE_CUI)" --c-include-dir "$(NATIVE_CUI)" --c-include-dir "$(CURDIR)/native"
-NATIVE_SOURCES := native/render.x mandelbrot.x palettes.x footer.x footer-ui.x
+RENDER_SOURCES := native/render.x $(SOURCES)
+NATIVE_SOURCES := $(RENDER_SOURCES) footer.x footer-ui.x
 
 .PHONY: native run
 native: builds/mset $(APP)/Info.plist $(APP)/Resources/licenses/PALETTE-LICENSES.txt
@@ -120,12 +121,12 @@ $(APP)/MacOS/mset: native/main.x $(NATIVE_SOURCES) native/mac.h builds/obj/nativ
 
 .PHONY: check-native
 check-native: builds/checks/native-render
-	"$<" builds/checks/native.rgba
+	"$<" builds/checks/native.rgba builds/checks/native-filtered.rgba
 
-builds/checks/native-render: tests/native-render.x $(NATIVE_SOURCES) builds/obj/native/mac.o Makefile
+builds/checks/native-render: tests/native-render.x $(RENDER_SOURCES) builds/obj/native/mac.o Makefile
 	mkdir -p "$(@D)"
 	"$(X2C)" build $(NATIVE_FLAGS) --build-dir builds/obj/native/check --output "$@" \
-	  tests/native-render.x $(NATIVE_SOURCES) builds/obj/native/mac.o -framework JavaScriptCore
+	  tests/native-render.x $(RENDER_SOURCES) builds/obj/native/mac.o -framework JavaScriptCore
 
 
 .PHONY: check dist
