@@ -44,7 +44,11 @@ static void _check_workers(const MapSettings &s, const ColorRamp &ramp) {
     }
     _settle(r);
     printf("Native requested %zu sample points at path position %d.\n", r.points, i);
-    if (i == 1) _require(r.points >= 8 * 240 && r.points < 2048, "pan resampled the overlap");
+    if (i == 1) {
+      _require(r.points >= 8 * 240 && r.points < 2048, "pan resampled the overlap");
+      _require(r.work.x == 312 && r.work.right == 320 && r.work.y == 0 && r.work.bottom == 240,
+               "pan repainted the exact overlap");
+    }
     if (i >= 3) _require(!r.points, "return to a complete view issued work");
   }
   _require(r.set_view(centered_camera(321, 241, -.5, 0, .02), s, ramp), "resize failed");
@@ -78,6 +82,26 @@ static void _check_minification(void) {
   r.paint_flight(dst);
   for (int i = 0; i < 16; i++)
     _require(result[i].r == 128 && result[i].a == 255, "fine stripes aliased when zooming out");
+}
+
+static void _check_reduced_history(const MapSettings &s, const ColorRamp &ramp) {
+  Raster r = {0};
+  defer r.close();
+  Camera src = {.width = 65, .height = 49, .scale = 1};
+  _require(r.set_view(src, s, ramp), "could not open odd-sized history fixture");
+  _settle(r);
+  // A four-cell footprint spans two black and two white stripes, at any phase.
+  for (int y = 0; y < src.height; y++) for (int x = 0; x < src.width; x++)
+    r.pixels[y * src.width + x] = x % 2 ? CUI_RGB(0xffffff) : CUI_RGB(0);
+  Camera dst = {.width = 11, .height = 9, .left = 1, .top = 1, .scale = 4};
+  _require(r.set_view(dst, s, ramp), "could not reduce history");
+  for (int i = 0; i < dst.width * dst.height; i++)
+    _require(r.pixels[i].r == 128 && !r.exact[i], "reduced history aliased or became exact");
+  MapSettings dark = s;
+  dark.brightness = 0;
+  r.recolor(dark, ramp);
+  for (int i = 0; i < dst.width * dst.height; i++)
+    _require(!r.pixels[i].r && !r.pixels[i].g && !r.pixels[i].b, "recolor reused old reduced colors");
 }
 
 static void _check_transitions(const MapSettings &s, const ColorRamp &ramp) {
@@ -184,6 +208,7 @@ int main(int argc, char **argv) {
   _require(ramp.generate(s), "could not generate palette");
   _check_workers(s, ramp);
   _check_minification();
+  _check_reduced_history(s, ramp);
   _check_transitions(s, ramp);
   double scale = home_scale(320, 240) / 16;
   Camera c = centered_camera(320, 240, -.738, .135, scale);

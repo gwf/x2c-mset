@@ -78,10 +78,10 @@ $(STILL_OUTPUT)/shared.js $(STILL_OUTPUT)/shared-worker.js: $(STILL_OUTPUT)/%: w
 
 $(STILL_OUTPUT)/render.wasm: $(SPIKE_SOURCES) Makefile web/wasm-cc $(WASM_RUNTIME) $(X2C)
 	mkdir -p "$(STILL_OUTPUT)" builds/obj/wasm/spike
-	"$(X2C)" build --kind static-library -O2 --package-dir "$(WASM_PACKAGES)" --cc "$(WASM_CC)" --ar emar --meta-cc cc \
+	"$(X2C)" build --kind static-library -O2 -Xcc -msimd128 --package-dir "$(WASM_PACKAGES)" --cc "$(WASM_CC)" --ar emar --meta-cc cc \
 	  -I "$(WASM_CUI_INCLUDE)" --c-include-dir "$(WASM_CUI_INCLUDE)" --build-dir builds/obj/wasm/spike \
 	  --output builds/obj/wasm/librender.a $(SPIKE_SOURCES)
-	"$(WASM_CC)" -O2 --no-entry builds/obj/wasm/librender.a "$(WASM_RUNTIME)" -sALLOW_MEMORY_GROWTH=1 \
+	"$(WASM_CC)" -O2 -msimd128 --no-entry builds/obj/wasm/librender.a "$(WASM_RUNTIME)" -sALLOW_MEMORY_GROWTH=1 \
 	  -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web,worker -sEXPORTED_FUNCTIONS=$(SPIKE_EXPORTS) \
 	  -sEXPORTED_RUNTIME_METHODS=HEAPU8 -o "$(STILL_OUTPUT)/render.js"
 

@@ -11,7 +11,8 @@ if (parent !== window) viewport.classList.add('embedded');
 else if (params.has('page')) viewport.classList.add('page');
 const core = await createRenderer();
 const pool = [];
-let controls, colors, paintFrame = 0, failed = false, completed = false;
+let controls, colors, paintFrame = 0, inputPending = false, failed = false, completed = false;
+let inputFrame;
 let pendingWorkers = 0, peakWorkers = 0, transfers = 0;
 const fade = params.get('fade') === '0' || matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : .5;
 const jobs = Number(core._view_jobs());
@@ -20,16 +21,22 @@ function fragment() {
   return '#view=' + [core._view_real(), core._view_imaginary(), core._view_zoom()].join(',') + '&palette=' + colors;
 }
 
+function paint() {
+  if (!core._view_present(performance.now() / 1000, fade)) return;
+  const at = Number(core._view_pixels());
+  const bytes = new Uint8ClampedArray(core.HEAPU8.buffer, at, canvas.width * canvas.height * 4);
+  ctx.putImageData(new ImageData(bytes, canvas.width, canvas.height), 0, 0);
+}
+
 function publish() {
   if (paintFrame || failed) return;
   paintFrame = requestAnimationFrame(() => {
     paintFrame = 0;
-    if (core._view_flying()) update();
-    if (core._view_present(performance.now() / 1000, fade)) {
-      const at = Number(core._view_pixels());
-      const bytes = new Uint8ClampedArray(core.HEAPU8.buffer, at, canvas.width * canvas.height * 4);
-      ctx.putImageData(new ImageData(bytes, canvas.width, canvas.height), 0, 0);
+    if (inputPending || core._view_flying()) {
+      inputPending = false;
+      update();
     }
+    paint();
     if (core._view_preview_ready() && !performance.getEntriesByName('shared-preview').length)
       performance.mark('shared-preview');
     if (core._view_fading()) publish();
@@ -118,6 +125,20 @@ function gesture() {
   const [a, b] = pointers.values();
   return b ? {x: (a.x + b.x)/2, y: (a.y + b.y)/2, span: Math.hypot(a.x-b.x,a.y-b.y)} : a;
 }
+// Combine input arriving between refreshes into one full-resolution projection.
+function requestView() {
+  const tick = document.timeline.currentTime;
+  if (tick !== inputFrame) {
+    inputFrame = tick;
+    inputPending = false;
+    update();
+    paint();
+  } else {
+    inputPending = true;
+    completed = false;
+    publish();
+  }
+}
 canvas.onpointerdown = event => {
   if (event.button || pointers.size === 2) return;
   canvas.setPointerCapture(event.pointerId);
@@ -129,7 +150,7 @@ canvas.onpointermove = event => {
   pointers.set(event.pointerId, at(event));
   const to = gesture();
   core._view_move(from.x, from.y, to.x, to.y, from.span && to.span ? to.span / from.span : 1);
-  update();
+  requestView();
 };
 canvas.onlostpointercapture = event => pointers.delete(event.pointerId);
 canvas.onwheel = event => {
@@ -137,7 +158,7 @@ canvas.onwheel = event => {
   const p = at(event);
   const units = event.deltaMode === 1 ? 1/3 : event.deltaMode === 2 ? 80 : .01;
   core._view_scroll(p.x, p.y, Math.log2(1.2) * Math.max(-240, Math.min(240, -event.deltaY * units)));
-  update();
+  requestView();
 };
 home.onclick = () => { core._view_home(performance.now() / 1000); update(); };
 slider.oninput = () => { core._view_depth(slider.valueAsNumber); update(); };
