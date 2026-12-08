@@ -285,6 +285,16 @@ In the 384×384 center crop, the revised percentages were 3.706%, 3.955% and 0.9
 
 On a separate cold navigation to the 487,941× scene, Chrome finished the visible samples at 588 ms on the previous build and 668 ms on the revision, measured from navigation start in one run each. The wide grid trades some time to full detail for coverage when motion interrupts refinement.
 
+## Retaining detail between wheel events
+
+At 538,425×, a two-pixel preview was still visible when the first wheel event interrupted refinement. On `9dc5596`, the next 16-pixel pass replaced that preview in the cache. The second wheel event then projected a coarser grid across the overlap.
+
+The shared raster now retains sampled grids in their original coordinates. A dense grid can displace another when it covers its whole footprint at equal or finer world-space spacing. On projection, each opaque source supplies its overlap and the coarser sources fill the exposed rectangles. Missing samples in a sparse grid show the best available underlay. Exact destination samples still take precedence. The preview cache retains up to 16 grids with a 32 MiB budget, allowing a single larger grid. Under pressure, it evicts offscreen grids first, then the coarsest grids.
+
+The native two-wheel regression projects the original fine grid and the newer grid separately as references. It checks the overlap in both directions and the newly exposed margin on zoom-out. Six cases interrupt after a 16-, 4- or 2-pixel pass, including small zoom ticks where both source grids have two-pixel spacing at different scales. The Wasm test replays those passes through the production wheel and worker functions and compares all six displayed frames byte for byte with native.
+
+A separate headless Chrome replay sent two wheel events at the black boundary near `-0.5468087837409003, 0.5534959793891939`. The control received no new worker results between events. On the previous build, allowing the middle 16-pixel pass to finish changed 12,727 of 14,336 overlap pixels on zoom-in and 12,140 on zoom-out. On the revised build, both crops matched their controls exactly.
+
 ## Remaining differences
 
 The original browser scatters individual high-contrast pixels across 16 waves and refines its offscreen margin. The shared renderer samples wide surroundings during visible refinement and prepares two additional offscreen margins after the visible pixels are complete. The order of refinement and the fade during a reversal still differ. Long interactive sessions, memory pressure, and other browsers remain unverified.

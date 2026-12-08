@@ -71,11 +71,7 @@ bool Navigation.frame(Navigation &e, Raster &r, int w, int h, double now,
   if (w != r.camera.width || h != r.camera.height) e.flight_to = 0;
   if (!e.flight_to) {
     if (r.flight.id) {
-      if (r.flight.current.samples) {
-        r.preview.close();
-        r.preview = r.flight.current;
-        r.flight.current = (SampleImage){0};
-      }
+      if (r.flight.current.samples) r.retain_preview(r.flight.current, NULL);
       r.flight.close();
       r.dirty = true;
     }

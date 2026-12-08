@@ -155,7 +155,7 @@ $(APP)/MacOS/mset: native/main.x $(NATIVE_SOURCES) native/mac.h builds/obj/nativ
 
 .PHONY: check-native
 check-native: builds/checks/native-render
-	"$<" builds/checks/native.rgba builds/checks/native-filtered.rgba builds/checks/home.rgba builds/checks/motion.rgba
+	"$<" builds/checks/native.rgba builds/checks/native-filtered.rgba builds/checks/home.rgba builds/checks/motion.rgba builds/checks/two-wheels.rgba
 
 builds/checks/native-render: tests/native-render.x native/workers.x navigation.x $(RENDER_SOURCES) builds/obj/native/mac.o Makefile
 	mkdir -p "$(@D)"

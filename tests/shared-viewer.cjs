@@ -18,6 +18,45 @@ async function digest(page) {
   });
 }
 
+// Replay the native interrupted passes through the shipped Wasm wheel and worker exports.
+async function checkTwoWheels(page) {
+  const native = await fs.readFile('builds/checks/two-wheels.rgba');
+  const actual = await page.evaluate(async () => {
+    const {default: createRenderer} = await import('./render.js');
+    const {paletteWithStops} = await import('./palettes.js');
+    const p = await (await fetch('./default-palette.json')).json();
+    const palette = paletteWithStops(p.seed, p.stops, p.contrast);
+    const hashes = [];
+    for (const direction of [-1, 1]) for (const pass of [8, 2, 1]) {
+      const core = await createRenderer();
+      core.HEAPU8.set(palette.colors, Number(core._view_colors()));
+      new Float32Array(core.HEAPU8.buffer, Number(core._view_positions()), p.stops).set(palette.positions);
+      core._view_palette(p.stops, p.rotation, p.cycles, p.saturation, p.brightness);
+      core._view_seek(-.5468087837409003, .5534959793891939, 538424.9067286028);
+      core._view_frame(320, 240, 0);
+      for (const [index, step] of [1, pass].entries()) {
+        while (core._view_step() !== step) {
+          if (!core._view_take()) throw Error('Wasm refinement stopped before the requested pass');
+          core._view_run();
+          core._view_accept();
+        }
+        core._view_scroll(160, 120, direction * (pass === 1 ? .025 : .375));
+        core._view_frame(320, 240, index + 1);
+      }
+      core._view_present(2, 0);
+      const at = Number(core._view_pixels());
+      const hash = await crypto.subtle.digest('SHA-256', core.HEAPU8.slice(at, at + 320 * 240 * 4));
+      hashes.push(Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join(''));
+    }
+    return hashes;
+  });
+  const bytes = 320 * 240 * 4;
+  assert.equal(native.length, actual.length * bytes);
+  for (const [i, hash] of actual.entries())
+    assert.equal(hash, createHash('sha256').update(native.subarray(i * bytes, (i + 1) * bytes)).digest('hex'),
+      'native/Wasm interrupted two-wheel frame ' + i);
+}
+
 async function main() {
   const server = spawn('python3', ['tools/serve.py', '--port', '0', 'builds/viewer'], {stdio:['ignore','pipe','ignore']});
   let browser;
@@ -34,6 +73,7 @@ async function main() {
     const fileHash = async file => createHash('sha256').update(await fs.readFile(file)).digest('hex');
     await page.goto(root + 'shared.html?page&test' + fixture);
     await done();
+    await checkTwoWheels(page);
     const first = await digest(page);
     assert.equal(first, await fileHash('builds/checks/native-filtered.rgba'));
     assert.ok((await stats()).peakWorkers > 1);

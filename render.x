@@ -283,6 +283,7 @@ bool FlightFrames.ready(const FlightFrames &f) {
 
 typedef struct Bounds { int x, y, right, bottom; } Bounds;
 typedef struct Tile { int x, y, contrast; } Tile;
+enum { MAX_PREVIEWS = 16 };
 typedef struct Raster {
   Camera camera;
   SampleImage surroundings, pending_surroundings;
@@ -300,7 +301,10 @@ typedef struct Raster {
   bool dirty, fading, visible, projected, covered;
   MandelbrotOrbit *coarse;
   Tile *tiles;
-  SampleImage history[3], preview;
+  SampleImage history[3], previews[MAX_PREVIEWS + 1];
+  int preview_count;
+  double sample_sizes[256];
+  int size_count;
   Bounds work;
   int tile_count, tile, cursor, outstanding, step, limit;
   unsigned generation;
@@ -323,7 +327,7 @@ void Raster.close(Raster &r) {
   free(r.coarse);
   free(r.tiles);
   for (int i = 0; i < 3; i++) r.history[i].close();
-  r.preview.close();
+  for (int i = 0; i < r.preview_count; i++) r.previews[i].close();
   r = (Raster){0};
 }
 
@@ -450,7 +454,7 @@ static void _blend_span(cui_color *dest, const cui_color *a, const cui_color *b,
   }
 }
 
-static bool _resample_rows(cui_color *pixels, unsigned char *spacing, int pitch, int quality, bool sparse, bool fresh,
+static bool _resample_rows(cui_color *pixels, unsigned char *spacing, int pitch, int quality, const double *sizes, bool sparse, bool fresh,
                            const cui_color *source, int cols, int rows, int w, int h,
                            double x0, double y0, double width, double aperture) {
   Taps *horizontal = malloc((size_t)w * sizeof *horizontal);
@@ -460,12 +464,13 @@ static bool _resample_rows(cui_color *pixels, unsigned char *spacing, int pitch,
   if (!lines || !horizontal) return false;
   for (int x = 0; x < w; x++) horizontal[x] = _taps(x0 + x * width, width, cols, aperture);
   int saved[3] = {-1, -1, -1};
+  double size = sizes ? sizes[quality] : 0;
   for (int y = 0; y < h; y++) {
     size_t start = (size_t)y * pitch;
     unsigned char *quality_row = spacing && !fresh ? spacing + start : NULL;
     if (fresh) memset(spacing + start, quality, w);
     int left = 0;
-    if (quality_row) while (left < w && quality_row[left] < quality) left++;
+    if (quality_row) while (left < w && sizes[quality_row[left]] < size) left++;
     if (left == w) continue;
     Taps t = _taps(y0 + y * width, width, rows, aperture);
     for (int row = t.a; row <= t.c; row++) {
@@ -485,9 +490,9 @@ static bool _resample_rows(cui_color *pixels, unsigned char *spacing, int pitch,
     for (int x = left; x < w;) {
       int end = w;
       if (quality_row) {
-        while (x < w && quality_row[x] < quality) x++;
+        while (x < w && sizes[quality_row[x]] < size) x++;
         end = x;
-        while (end < w && quality_row[end] >= quality) end++;
+        while (end < w && sizes[quality_row[end]] >= size) end++;
       }
       if (sparse) {
         for (; x < end; x++) {
@@ -510,11 +515,19 @@ static bool _resample_rows(cui_color *pixels, unsigned char *spacing, int pitch,
 static bool _aligned(const Camera &a, const Camera &b) =>
   a.scale == b.scale && a.offset_x == b.offset_x && a.offset_y == b.offset_y;
 
-// Smaller spacing means a finer source. Zero identifies exact grid samples.
-static int _projected_spacing(const Camera &view, const SampleImage &image) {
-  if (image.step == 1 && _aligned(view, image.camera)) return 0;
-  double ratio = view.scale / image.camera.scale;
-  return (int)fmin(254, fmax(1, 128 + round(8 * (log2(image.step) - log2(ratio)))));
+// Zero is an exact destination sample. Other sources compete by the distance
+// between their original samples, including small differences between zoom ticks.
+static double _sample_size(const Camera &view, const SampleImage &image) =>
+  image.step == 1 && _aligned(view, image.camera) ? 0 : image.step * image.camera.scale;
+
+// Keep the per-pixel plane at one byte. During an aligned pan the only new
+// spacings are powers of two on the same grid. A scale change starts a new table.
+static int _size_tag(Raster &r, double size) {
+  if (size == 0) return 0;
+  for (int i = 1; i <= r.size_count; i++) if (r.sample_sizes[i] == size) return i;
+  if (r.size_count >= 254) return -1;
+  r.sample_sizes[++r.size_count] = size;
+  return r.size_count;
 }
 
 // Only aligned samples from the original grid can seed an exact value.
@@ -534,7 +547,9 @@ static Bounds _project_rect(const Camera &c, cui_color *pixels, SampleImage &ima
   if (right <= left || bottom <= top) return (Bounds){0};
   // Keep finer history ahead of a coarse preview even when both grids
   // cover a destination pixel several times. Reserve 0 for exact samples.
-  int spacing = _projected_spacing(c, image);
+  double size = _sample_size(c, image);
+  int spacing = target ? _size_tag(*target, size) : 0;
+  if (spacing < 0) return (Bounds){0};
   const cui_color *colors = image.colors;
   double width = ratio / step;
   if (target && step == 1 && width >= 2 && _build_mips(image, cols, rows)) {
@@ -566,7 +581,7 @@ static Bounds _project_rect(const Camera &c, cui_color *pixels, SampleImage &ima
     // unit scale so subpixel changes cannot flash a single source sample.
     // Coarse samples interpolate from center to center, as in the frozen viewer.
     double aperture = step == 1 ? fmin(1, 8 * fabs(1 - width)) : 0;
-    if (!_resample_rows(pixels + at, target ? target->spacing + at : NULL, c.width, spacing, image.sparse, fresh, colors,
+    if (!_resample_rows(pixels + at, target ? target->spacing + at : NULL, c.width, spacing, target ? target->sample_sizes : NULL, image.sparse, fresh, colors,
                    cols, rows, right-left, bottom-top, (x0 + left*ratio)/step, (y0 + top*ratio)/step, width, aperture)) return (Bounds){0};
     return painted;
   }
@@ -576,7 +591,7 @@ static Bounds _project_rect(const Camera &c, cui_color *pixels, SampleImage &ima
     Footprint vertical = _footprint(row, width, rows);
     for (int x = left; x < right; x++) {
       size_t i = (size_t)y * c.width + x;
-      if (target && target->spacing[i] < spacing) continue;
+      if (target && target->sample_sizes[target->spacing[i]] < size) continue;
       double col = fmin(cols - 1, fmax(0, (x0 + x * ratio) / step));
       cui_color color = _area_color(colors, cols, _footprint(col, width, cols), vertical);
       if (!color.a) continue;
@@ -589,19 +604,6 @@ static Bounds _project_rect(const Camera &c, cui_color *pixels, SampleImage &ima
 
 static void _project(const Camera &c, cui_color *pixels, SampleImage &image, Raster *target) {
   _project_rect(c, pixels, image, target, (Bounds){0, 0, c.width, c.height}, false);
-}
-
-void Raster.paint_flight(Raster &r, const Camera &view) {
-  _project(view, r.display, r.flight.current, NULL);
-  // Retain finer samples at takeoff and when a previous destination comes into view.
-  double spacing = r.flight.current.camera.scale * r.flight.current.step;
-  for (int i = 2; i >= 0; i--)
-    if (r.history[i].camera.scale < spacing) _project(view, r.display, r.history[i], NULL);
-  if (!r.step && r.camera.scale < spacing) {
-    SampleImage origin = {r.camera, 1, r.samples, r.pixels};
-    _project(view, r.display, origin, NULL);
-  }
-  r.dirty = true;
 }
 
 // Reuse an opaque grid through a wheel burst when it covers all four edges
@@ -621,42 +623,124 @@ static bool _covers_motion(const SampleImage &image, const Camera &view) {
   return image.step <= 32 * ratio && _inside_grid(image.camera, view, ratio, 0);
 }
 
-static void _paint_layers(Raster &r, SampleImage *layers[8], Bounds clip) {
-  if (clip.x >= clip.right || clip.y >= clip.bottom) return;
-  for (int i = 0; i < 8; i++) _project_rect(r.camera, r.pixels, *layers[i], &r, clip, false);
+// Compare the outer pixel edges, including the half-pixel offset. A sparse
+// grid cannot replace its underlay because unresolved samples are transparent.
+static bool _contains(const SampleImage &outer, const SampleImage &inner) {
+  Camera a = outer.camera, b = inner.camera;
+  double ratio = b.scale / a.scale;
+  double x = fma(b.left, ratio, -a.left) + (b.offset_x - .5) * ratio - a.offset_x + .5;
+  double y = fma(b.top, ratio, -a.top) + (b.offset_y - .5) * ratio - a.offset_y + .5;
+  return !outer.sparse && outer.step * a.scale <= inner.step * b.scale &&
+         x >= 0 && y >= 0 && x + b.width * ratio <= a.width && y + b.height * ratio <= a.height;
 }
 
-// For a fresh clip, the finest opaque source can be copied without checking
-// the destination at each pixel. Only its exposed margins need other sources.
-static void _paint_sources(Raster &r, Bounds clip, bool fresh) {
-  if (clip.x >= clip.right || clip.y >= clip.bottom) return;
-  SampleImage *layers[] = {&r.backdrop, &r.surroundings, &r.margin, &r.detail_margin, &r.history[2], &r.history[1], &r.history[0], &r.preview};
-  if (!fresh) { _paint_layers(r, layers, clip); return; }
-  SampleImage *best = NULL;
-  int finest = 255;
-  for (int i = 0; i < 8; i++) {
-    if (!layers[i]->colors) continue;
-    int spacing = _projected_spacing(r.camera, *layers[i]);
-    if (spacing < finest || (spacing == finest && layers[i]->camera.width >= best->camera.width)) {
-      finest = spacing;
-      best = layers[i];
-    }
+static bool _on_screen(const Camera &view, const Camera &src) {
+  double ratio = view.scale / src.scale;
+  double x = fma(view.left, ratio, -src.left) + view.offset_x * ratio - src.offset_x;
+  double y = fma(view.top, ratio, -src.top) + view.offset_y * ratio - src.offset_y;
+  return x < src.width - .5 && y < src.height - .5 &&
+         x + (view.width - 1) * ratio >= -.5 && y + (view.height - 1) * ratio >= -.5;
+}
+
+// A new pass can be better in the exposed margin and worse in the overlap.
+// Keep the original grids until a dense equal-or-finer grid covers them.
+void Raster.retain_preview(Raster &r, SampleImage &image, const Bounds *clip) {
+  for (int i = 0; i < r.preview_count; i++) {
+    if (_contains(r.previews[i], image)) { image.close(); return; }
   }
-  if (best && !best->sparse) {
-    Bounds box = _project_rect(r.camera, r.pixels, *best, &r, clip, true);
-    if (box.right > box.x && box.bottom > box.y) {
-      _paint_layers(r, layers, (Bounds){clip.x, clip.y, clip.right, box.y});
-      _paint_layers(r, layers, (Bounds){clip.x, box.y, box.x, box.bottom});
-      _paint_layers(r, layers, (Bounds){box.right, box.y, clip.right, box.bottom});
-      _paint_layers(r, layers, (Bounds){clip.x, box.bottom, clip.right, clip.bottom});
-      // A dense source at four screen pixels per sample or finer can
-      // carry the next wheel tick without a fresh round of worker jobs.
-      if (finest <= 144 && !box.x && !box.y && box.right == r.camera.width && box.bottom == r.camera.height)
-        r.covered = true;
+  if (clip) _project_rect(r.camera, r.pixels, image, &r, *clip, false);
+  int keep = 0;
+  for (int i = 0; i < r.preview_count; i++) {
+    if (_contains(image, r.previews[i])) r.previews[i].close();
+    else r.previews[keep++] = r.previews[i];
+  }
+  memmove(r.previews + 1, r.previews, keep * sizeof image);
+  r.previews[0] = image;
+  image = (SampleImage){0};
+  r.preview_count = keep + 1;
+  // Bound retained previews independently of the three exact views. Keep a
+  // single large grid at native resolution. Evict offscreen grids before visible ones.
+  size_t bytes = 0;
+  for (int i = 0; i < r.preview_count; i++) bytes += _preview_bytes(r.previews[i]);
+  while (r.preview_count > 1 && (r.preview_count > MAX_PREVIEWS || bytes > 32 * 1024 * 1024)) {
+    int worst = 0;
+    bool visible = _on_screen(r.camera, r.previews[0].camera);
+    for (int i = 1; i < r.preview_count; i++) {
+      bool candidate_visible = _on_screen(r.camera, r.previews[i].camera);
+      if ((!candidate_visible && visible) || (candidate_visible == visible &&
+          _sample_size(r.camera, r.previews[i]) >= _sample_size(r.camera, r.previews[worst]))) {
+        worst = i;
+        visible = candidate_visible;
+      }
+    }
+    bytes -= _preview_bytes(r.previews[worst]);
+    r.previews[worst].close();
+    r.preview_count--;
+    memmove(r.previews + worst, r.previews + worst + 1, (r.preview_count - worst) * sizeof image);
+  }
+}
+
+static size_t _preview_bytes(const SampleImage &image) {
+  int step = image.step;
+  return (size_t)((image.camera.width + step - 1) / step) * ((image.camera.height + step - 1) / step) *
+         (sizeof(float) + sizeof(cui_color));
+}
+
+// A dense grid supplies the entire overlap. Visit lower-resolution sources
+// only in the four exposed rectangles. Sparse samples need an underlay.
+static void _paint_layers(const Camera &view, cui_color *pixels, Raster *target, SampleImage **layers, int count, Bounds clip, bool fresh) {
+  if (clip.x >= clip.right || clip.y >= clip.bottom) return;
+  while (count) {
+    SampleImage *image = layers[--count];
+    if (!image->colors) continue;
+    if (image->sparse) {
+      _paint_layers(view, pixels, target, layers, count, clip, fresh);
+      _project_rect(view, pixels, *image, target, clip, false);
       return;
     }
+    Bounds box = _project_rect(view, pixels, *image, target, clip, fresh);
+    if (box.right <= box.x || box.bottom <= box.y) continue;
+    if (target && !box.x && !box.y && box.right == view.width && box.bottom == view.height &&
+        _sample_size(view, *image) <= 4 * view.scale) target->covered = true;
+    _paint_layers(view, pixels, target, layers, count, (Bounds){clip.x, clip.y, clip.right, box.y}, fresh);
+    _paint_layers(view, pixels, target, layers, count, (Bounds){clip.x, box.y, box.x, box.bottom}, fresh);
+    _paint_layers(view, pixels, target, layers, count, (Bounds){box.right, box.y, clip.right, box.bottom}, fresh);
+    _paint_layers(view, pixels, target, layers, count, (Bounds){clip.x, box.bottom, clip.right, clip.bottom}, fresh);
+    return;
   }
-  _paint_layers(r, layers, clip);
+}
+
+static void _compose(Raster &r, const Camera &view, Raster *target, Bounds clip, bool fresh) {
+  if (clip.x >= clip.right || clip.y >= clip.bottom) return;
+  SampleImage *layers[9 + MAX_PREVIEWS] = {&r.backdrop, &r.surroundings, &r.margin, &r.detail_margin,
+                                          &r.history[2], &r.history[1], &r.history[0]};
+  int count = 7;
+  for (int i = r.preview_count - 1; i >= 0; i--) layers[count++] = &r.previews[i];
+  SampleImage origin = {r.camera, 1, r.samples, r.pixels};
+  if (!target) {
+    layers[count++] = &r.flight.current;
+    if (!r.step && r.pixels) layers[count++] = &origin;
+  }
+  // Sort by world-space sample size. The last entry has first claim on the clip.
+  for (int i = 1; i < count; i++) {
+    SampleImage *layer = layers[i];
+    int j = i;
+    while (j && _sample_size(view, *layers[j - 1]) < _sample_size(view, *layer)) {
+      layers[j] = layers[j - 1];
+      j--;
+    }
+    layers[j] = layer;
+  }
+  _paint_layers(view, target ? r.pixels : r.display, target, layers, count, clip, fresh);
+}
+
+static void _paint_sources(Raster &r, Bounds clip, bool fresh) {
+  _compose(r, r.camera, &r, clip, fresh);
+}
+
+void Raster.paint_flight(Raster &r, const Camera &view) {
+  _compose(r, view, NULL, (Bounds){0, 0, view.width, view.height}, false);
+  r.dirty = true;
 }
 
 void Raster.recolor(Raster &r, const MapSettings &s, const ColorRamp &ramp) {
@@ -672,7 +756,7 @@ void Raster.recolor(Raster &r, const MapSettings &s, const ColorRamp &ramp) {
   r.detail_margin.recolor(s, ramp);
   r.pending_margin.recolor(s, ramp);
   for (int i = 0; i < 3; i++) r.history[i].recolor(s, ramp);
-  r.preview.recolor(s, ramp);
+  for (int i = 0; i < r.preview_count; i++) r.previews[i].recolor(s, ramp);
   r.flight.current.recolor(s, ramp);
   if (!r.samples) return;
   int count = r.camera.width * r.camera.height;
@@ -757,6 +841,11 @@ bool Raster.set_view(Raster &r, Camera view, const MapSettings &s, const ColorRa
     next.step = 0;
     memcpy(next.display, next.pixels, count * sizeof *next.display);
   }
+  if (aligned) {
+    memcpy(next.sample_sizes, r.sample_sizes, sizeof next.sample_sizes);
+    next.size_count = r.size_count;
+  }
+  next.sample_sizes[255] = DBL_MAX;
   memset(next.spacing, hit ? 0 : 255, count);
   Bounds kept = {0};
   double dx = view.left - old.left, dy = view.top - old.top;
@@ -786,8 +875,9 @@ bool Raster.set_view(Raster &r, Camera view, const MapSettings &s, const ColorRa
   next.backdrop = r.backdrop;
   r.backdrop = (SampleImage){0};
   next.flight.generation = r.flight.generation;
-  next.preview = r.preview;
-  r.preview = (SampleImage){0};
+  memcpy(next.previews, r.previews, r.preview_count * sizeof *r.previews);
+  next.preview_count = r.preview_count;
+  r.preview_count = 0;
   _remember(r);
   memcpy(next.history, r.history, sizeof r.history);
   memset(r.history, 0, sizeof r.history);
@@ -890,9 +980,7 @@ static void _publish_level(Raster &r) {
   // the preceding colored grid available to the next pan or wheel event.
   if (!has_sample) { level.close(); return; }
   level.recolor(r.settings, r.ramp);
-  _project_rect(r.camera, r.pixels, level, &r, r.work, false);
-  r.preview.close();
-  r.preview = level;
+  r.retain_preview(level, &r.work);
 }
 
 // The displayed colors can lag the newest samples. Reproject the display

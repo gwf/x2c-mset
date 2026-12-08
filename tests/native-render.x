@@ -112,12 +112,12 @@ static void _check_interrupted_preview(const MapSettings &s, const ColorRamp &ra
   Camera c = centered_camera(96, 64, .250001, 0, 1e-14);
   _require(r.set_view(c, s, ramp), "could not start deep preview");
   while (r.step == PREVIEW_STEP) r.batch();
-  _require(r.preview.colors && r.preview.camera.same_view(c), "missing full-depth coarse grid");
+  _require(r.previews[0].colors && r.previews[0].camera.same_view(c), "missing full-depth coarse grid");
 
   Camera next = centered_camera(96, 64, .250001, 0, c.scale * .8);
   _require(r.set_view(next, s, ramp), "could not interrupt deep preview");
   while (r.limit == PREVIEW_LIMIT) r.batch();
-  _require(r.preview.colors && r.preview.camera.same_view(c), "empty pass discarded the last colored grid");
+  _require(r.previews[0].colors && r.previews[0].camera.same_view(c), "empty pass discarded the last colored grid");
 }
 
 static void _check_minification(void) {
@@ -212,8 +212,8 @@ static void _check_pan_grid(const MapSettings &s, const ColorRamp &ramp) {
   for (int frame = 0; frame < 3; frame++) {
     _require(r.set_view(c, s, ramp), "could not pan the unfinished grid");
     while (r.step >= PREVIEW_STEP) r.batch();
-    Camera grid = r.preview.camera;
-    _require(r.preview.colors && !fmod(grid.left, PREVIEW_STEP) && !fmod(grid.top, PREVIEW_STEP),
+    Camera grid = r.previews[0].camera;
+    _require(r.previews[0].colors && !fmod(grid.left, PREVIEW_STEP) && !fmod(grid.top, PREVIEW_STEP),
              "pan shifted the world positions of the preview samples");
     if (frame) {
       int dx = (int)(c.left - previous.left), dy = (int)(c.top - previous.top);
@@ -362,8 +362,76 @@ static void _write_motion(const char *path, const MapSettings &s, const ColorRam
   _require(out.close() == 0, "could not close motion fixture");
 }
 
+// Project one independent grid as an oracle for the region it covers.
+static void _preview_reference(const Camera &view, SampleImage image, cui_color *pixels) {
+  Raster source = {.display = pixels, .flight = {.current = image}};
+  source.paint_flight(view);
+}
+
+static void _until_step(Raster &r, int step) {
+  RenderBatch batch;
+  while (r.step != step) {
+    _require(r.take(batch), "refinement stopped before the requested pass");
+    batch.run();
+    r.receive(batch);
+  }
+}
+
+static void _two_wheels(const char *path, const MapSettings &s, const ColorRamp &ramp) {
+  enum { W = 320, H = 240 };
+  File out = File.open(path, "wb");
+  // Stop after the 16-, 4- or 2-pixel grid. The last case also exercises two
+  // world spacings less than one eighth of an octave apart.
+  int passes[] = {8, 2, 1};
+  for (int direction = -1; direction <= 1; direction += 2) for (int j = 0; j < 3; j++) {
+    int pass = passes[j];
+    Raster r = {0};
+    defer r.close();
+    Navigation nav = home_navigation();
+    nav.seek(-.5468087837409003, .5534959793891939, 538424.9067286028);
+    _require(nav.frame(r, W, H, 0, s, ramp), "could not start two-wheel case");
+    _until_step(r, 1);
+    _require(r.previews[0].step == 2, "missing two-pixel source");
+    double octaves = direction * (pass == 1 ? .025 : .375);
+    nav.scroll(W, H, W / 2, H / 2, octaves);
+    Navigation last = nav;
+    last.scroll(W, H, W / 2, H / 2, octaves);
+    Camera final = last.camera(W, H);
+    cui_color *fine = calloc(W * H, sizeof *fine), *margin = calloc(W * H, sizeof *margin);
+    _require(fine && margin, "could not allocate wheel references");
+    defer free(fine);
+    defer free(margin);
+    _preview_reference(final, r.previews[0], fine);
+
+    _require(nav.frame(r, W, H, 1, s, ramp), "first wheel failed");
+    _until_step(r, pass);
+    if (pass == 1 || (direction < 0 && pass == 2)) {
+      _require(r.previews[0].step == 2 * pass, "missing newer source");
+      _preview_reference(final, r.previews[0], margin);
+    }
+    _require(last.frame(r, W, H, 2, s, ramp), "second wheel failed");
+    r.present(2, 0);
+    bool newer_finer = direction > 0 && pass == 1;
+    int overlap = 0, exposed = 0;
+    for (int i = 0; i < W * H; i++) {
+      if (fine[i].a) {
+        overlap++;
+        cui_color best = newer_finer && margin[i].a ? margin[i] : fine[i];
+        _require(!memcmp(r.display + i, &best, sizeof best), "second wheel lost finer overlapping pixels");
+      } else if (margin[i].a) {
+        exposed++;
+        _require(!memcmp(r.display + i, margin + i, sizeof *margin), "second wheel lost newer margin pixels");
+      }
+    }
+    _require(overlap > W * H / 4, "insufficient overlapping coverage");
+    if (direction < 0 && pass == 2) _require(exposed > W * H / 8, "insufficient margin coverage");
+    _require(out.write_all(r.display, W * H * sizeof *r.display), "could not write two-wheel fixture");
+  }
+  _require(out.close() == 0, "could not close two-wheel fixture");
+}
+
 int main(int argc, char **argv) {
-  _require(argc >= 2 && argc <= 5, "expected paths for the render and optional filtered, home and motion fixtures");
+  _require(argc >= 2 && argc <= 6, "expected native render output and optional filtered, home, motion and two-wheel fixtures");
   Raster r = {0};
   defer r.close();
   MapSettings s = {.stops = DEFAULT_STOPS, .cycles = DEFAULT_CYCLES, .saturation = 100,
@@ -429,7 +497,8 @@ int main(int argc, char **argv) {
     _require(r.set_view(centered_camera(321, 241, -.5, 0, home_scale(321, 241)), preset, ramp), "could not set home camera");
     _settle(r);
     _write_rgba(r, argv[3]);
-    if (argc == 5) _write_motion(argv[4], preset, ramp);
+    if (argc == 6) _two_wheels(argv[5], preset, ramp);
+    if (argc >= 5) _write_motion(argv[4], preset, ramp);
   }
   puts("Matched single-pass samples after two interrupted pans and at deep zoom.");
   return 0;
