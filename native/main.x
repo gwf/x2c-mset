@@ -71,7 +71,7 @@ static bool _draw_frame(Explorer &e) {
   _draw_controls(e, size, max_zoom);
   unsigned events = footer_events();
   if (events && !_handle_controls(e, events, now, max_zoom)) return false;
-  if (e.raster.fading || e.workers.active || e.raster.step || e.nav.flight_to || events || (e.reveal > 0 && e.reveal < 1))
+  if (e.raster.motion.active || e.raster.fading || e.workers.active || e.raster.step || e.nav.flight_to || events || (e.reveal > 0 && e.reveal < 1))
     cui_request_redraw(e.ui);
   return true;
 }
@@ -80,7 +80,7 @@ static bool _upload_texture(Explorer &e) {
   int w = e.raster.camera.width, h = e.raster.camera.height;
   if (!e.texture || w != e.texture_width || h != e.texture_height) {
     e.ui.image_destroy(e.texture);
-    e.texture = e.ui.image_create(w, h, e.raster.display);
+    e.texture = e.ui.image_create(w, h, e.raster.shown());
     if (!e.texture) {
       fprintf(stderr, "Could not allocate the display texture.\n");
       return false;
@@ -88,7 +88,7 @@ static bool _upload_texture(Explorer &e) {
     e.texture_width = w;
     e.texture_height = h;
   } else {
-    cui_image_update(e.ui, e.texture, 0, 0, w, h, e.raster.display, w * 4);
+    cui_image_update(e.ui, e.texture, 0, 0, w, h, e.raster.shown(), w * 4);
   }
   return true;
 }
@@ -222,9 +222,9 @@ static void _share(Explorer &e, unsigned events) {
   if (events & (1u << COPY_LINK)) mset_copy_view(fragment, false);
   if (events & (1u << COPY_EMBED)) mset_copy_view(fragment, true);
   if (events & (1u << POST_VIEW))
-    mset_post(e.window, fragment, e.raster.display, e.raster.camera.width, e.raster.camera.height);
+    mset_post(e.window, fragment, e.raster.shown(), e.raster.camera.width, e.raster.camera.height);
   if (events & (1u << DOWNLOAD_IMAGE))
-    mset_save_image(e.raster.display, e.raster.camera.width, e.raster.camera.height);
+    mset_save_image(e.raster.shown(), e.raster.camera.width, e.raster.camera.height);
   if (events & (1u << AUTHOR_LINK)) mset_open_url("https://flake.org");
   if (events & (1u << X2C_LINK)) mset_open_url("https://x2c-lang.dev");
 }

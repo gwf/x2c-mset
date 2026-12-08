@@ -38,9 +38,9 @@ void view_palette(int count, int rotation, int cycles, int saturation, int brigh
   settings = (MapSettings){.rotation = rotation, .cycles = cycles, .saturation = saturation, .brightness = brightness};
   raster.recolor(settings, ramp);
 }
-cui_color *view_pixels(void) => raster.display;
+const cui_color *view_pixels(void) => raster.shown();
 int view_present(double now, double duration) { return raster.present(now, duration); }
-int view_fading(void) => raster.fading;
+int view_fading(void) => raster.fading || raster.motion.active;
 int view_step(void) => raster.step;
 int view_covered(void) => raster.covered;
 int view_preview_ready(void) => raster.limit == DETAIL_LIMIT || !raster.step;

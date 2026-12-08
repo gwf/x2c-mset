@@ -317,6 +317,30 @@ With live workers, the frozen browser sometimes replaced the projected detail du
 
 The offscreen native frame loop received the same 32 wheel steps in each scene. A separate Chrome replay rounded each wheel delta to native input precision so both hosts reached identical cameras. All 66 captured 256×256 RGBA crops matched byte for byte. The exterior-border checks passed during pan, zoom-out and both reversals.
 
+## Live 60 ms motion fade
+
+Native and Wasm now reproject the previous camera's displayed refinement into the next camera. It starts at 40% opacity and eases to zero over 60 ms. Newly exposed pixels come directly from the current view. An exact cache hit restores its pixels immediately. The blend stays in the presentation path, so no blended pixel can become a fractal sample or accumulate across wheel ticks.
+
+The replay experiment used several recent images and a bounded cubic reconstruction. Projecting several full-resolution images live pushed median presentation gaps above 30 ms on the initial Chrome run. The live implementation projects one unblended image per camera change, using separable two-sample interpolation with smoothstep weights. Each redraw at the same camera only updates opacity. The two temporary RGBA buffers occupy 12 MiB at 1536×1024. The spatial filter ramps up over a 25% change in source spacing during a motion fade, compared with 20% otherwise.
+
+The 32-tick deep replay above produced these results in Chrome. Both shared builds sampled the same cameras. The frozen browser produced different images depending on whether workers could publish new refinement during the gesture.
+
+| Measurement | Previous shared | 60 ms fade | Frozen, live workers | Frozen, starting samples held |
+| --- | ---: | ---: | ---: | ---: |
+| Contrast at +6% zoom | 31.44 | 30.04 | 15.92 | 35.35 |
+| Contrast at the inward limit | 23.97 | 25.04 | 12.22 | 34.46 |
+| Contrast at the outward limit | 26.24 | 26.72 | 38.94 | 38.94 |
+| One-frame excursions on steady inward zoom | 1.681% | 0.829% | 0.032% | 3.409% |
+| One-frame excursions on steady outward zoom | 3.400% | 1.583% | 2.824% | 6.713% |
+| Excursions at the in-to-out reversal | 0.221% | 0.125% | 0% | 6.401% |
+| Excursions at the out-to-in reversal | 2.634% | 0.971% | 11.380% | 19.329% |
+
+At the 538,425× boundary, the revised shared browser had 0% and 0.038% excursions at the two reversals. At the deep location, offscreen native measured 0.260% and 1.509%, compared with 0.298% and 3.162% on the previous native build. Both shared viewers restored their original crops byte for byte. The cross-host test also compares full RGBA frames at the start, midpoint and end of a timed reversal.
+
+At 1536×1024, three alternating 32-tick deep runs measured the time inside the Wasm frame and present calls. The median rose from 5.3 to 7.4 ms, and p95 rose from 6.6 to 8.7 ms. These timings exclude canvas upload and compositing. On the separate 60 Hz boundary trace, p95 gaps between presented frames ranged from 17.35 to 18.35 ms with the fade. Median wheel-dispatch-to-presentation times were 9.62–16.64 ms with the fade, 7.02–10.85 ms on the previous build, and 0.99–2.37 ms on the frozen browser. Input acquisition and display refresh can add more time. Run the three local viewer URLs through `node tests/gesture-timing.cjs --trace-wheel` to repeat the presentation trace.
+
+The native offscreen input hook and draw loop repeated the same deep path three times per build, after the starting view settled. Across 96 wheel frames, median draw time including the texture upload and offscreen presentation rose from 21.37 to 21.97 ms. The p95 rose from 22.10 to 22.61 ms. This measures draw work on this Mac. It excludes window-server presentation latency.
+
 ## Remaining differences
 
 The original browser scatters individual high-contrast pixels across 16 waves and refines its offscreen margin. The shared renderer samples wide surroundings during visible refinement and prepares two additional offscreen margins after the visible pixels are complete. The order of refinement and the fade during a reversal still differ. Long interactive sessions, memory pressure, and other browsers remain unverified.

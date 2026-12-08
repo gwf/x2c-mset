@@ -284,6 +284,22 @@ bool FlightFrames.ready(const FlightFrames &f) {
 typedef struct Bounds { int x, y, right, bottom; } Bounds;
 typedef struct Tile { int x, y, contrast; } Tile;
 enum { MAX_PREVIEWS = 16 };
+// Keep the prior camera's unblended display projected onto the current grid.
+// It affects presentation only. Refinement and cache selection use r.pixels.
+typedef struct MotionFade {
+  cui_color *prior, *output;
+  Bounds overlap;
+  double started;
+  int opacity;
+  bool presented, active;
+} MotionFade;
+
+void MotionFade.close(MotionFade &m) {
+  free(m.prior);
+  free(m.output);
+  m = (MotionFade){0};
+}
+
 typedef struct Raster {
   Camera camera;
   SampleImage surroundings, pending_surroundings;
@@ -294,6 +310,7 @@ typedef struct Raster {
   MapSettings settings;
   ColorRamp ramp;
   FlightFrames flight;
+  MotionFade motion;
   float *samples;
   unsigned char *exact, *spacing;
   cui_color *pixels, *display;
@@ -318,6 +335,7 @@ void Raster.close(Raster &r) {
   r.margin.close();
   r.detail_margin.close();
   r.pending_margin.close();
+  r.motion.close();
   r.flight.close();
   free(r.samples);
   free(r.exact);
@@ -577,10 +595,10 @@ static Bounds _project_rect(const Camera &c, cui_color *pixels, SampleImage &ima
     return painted;
   }
   if (width <= 2) {
-    // Ease in the full-cell filter over a 20% change in source footprint.
-    // Small wheel ticks retain contrast. At larger changes a one-cell stripe
-    // averages to the same value at every phase. Coarse previews stay linear.
-    double deviation = step == 1 ? fmin(1, 5 * fabs(1 - width)) : 0;
+    // The motion fade also suppresses flicker, so use less spatial smoothing
+    // during that transition. Coarse previews still interpolate linearly.
+    bool temporal = target && target->motion.overlap.right > target->motion.overlap.x;
+    double deviation = step == 1 ? fmin(1, fabs(1 - width) / (temporal ? .25 : .20)) : 0;
     double smoothing = deviation * deviation * (3 - 2 * deviation);
     if (!_resample_rows(pixels + at, target ? target->spacing + at : NULL, c.width, spacing, target ? target->sample_sizes : NULL, image.sparse, fresh, colors,
                    cols, rows, right-left, bottom-top, (x0 + left*ratio)/step, (y0 + top*ratio)/step, width, smoothing)) return (Bounds){0};
@@ -740,6 +758,7 @@ static void _paint_sources(Raster &r, Bounds clip, bool fresh) {
 }
 
 void Raster.paint_flight(Raster &r, const Camera &view) {
+  r.motion.close();
   _compose(r, view, NULL, (Bounds){0, 0, view.width, view.height}, false);
   r.dirty = true;
 }
@@ -747,6 +766,7 @@ void Raster.paint_flight(Raster &r, const Camera &view) {
 void Raster.recolor(Raster &r, const MapSettings &s, const ColorRamp &ramp) {
   r.dirty = true;
   r.projected = false;
+  r.motion.close();
   r.settings = s;
   r.ramp = ramp;
   r.surroundings.recolor(s, ramp);
@@ -825,6 +845,14 @@ bool Raster.set_view(Raster &r, Camera view, const MapSettings &s, const ColorRa
     return false;
   }
   if (!hit && !r.backdrop.cover(view, s, ramp)) { next.close(); return false; }
+  // Restore an exact hit directly. Only zooms and pans during an active
+  // transition need an underlay. Project it before reusing the old display.
+  if (!hit && old.width == w && old.height == h && r.motion.presented &&
+      (!aligned || r.motion.active)) {
+    next.motion = r.motion;
+    r.motion = (MotionFade){0};
+    _align_motion(next.motion, old, r.display, view);
+  }
   if (reuse) {
     next.samples = r.samples; r.samples = NULL;
     next.pixels = r.pixels; r.pixels = NULL;
@@ -986,7 +1014,7 @@ static void _publish_level(Raster &r) {
 
 // The displayed colors can lag the newest samples. Reproject the display
 // during navigation, but never read it when deciding which samples are exact.
-bool Raster.present(Raster &r, double now, double duration) {
+static bool _present_detail(Raster &r, double now, double duration) {
   if (r.flight.id) {
     bool changed = r.dirty;
     r.dirty = false;
@@ -1014,6 +1042,126 @@ bool Raster.present(Raster &r, double now, double duration) {
   r.last_frame = now;
   r.dirty = false;
   return true;
+}
+
+// Smoothstep weights keep the interpolation between its two endpoints. The
+// separable reconstruction costs two source reads per horizontal output.
+typedef struct MotionTap { int index, weight; } MotionTap;
+static double _ease(double t) => t * t * (3 - 2 * t);
+
+static MotionTap _motion_tap(double at, int size) {
+  at = fmax(0, fmin(size - 1, at));
+  int first = (int)fmin(size - 2, at);
+  return (MotionTap){first, (int)(256 * _ease(at - first) + .5)};
+}
+
+// Most adjacent output pixels also have adjacent source pixels. Group each
+// such run so the compiler can interpolate packed RGBA rows with SIMD.
+typedef struct MotionRun { int x, end, from; } MotionRun;
+
+static void _motion_row(cui_color *line, const cui_color *source, const uint16_t *weights,
+                        const MotionRun *runs, int count) {
+  for (int n = 0; n < count; n++) {
+    MotionRun run = runs[n];
+    unsigned char *restrict out = (unsigned char *)(line + run.x);
+    const unsigned char *p = (const unsigned char *)(source + run.from);
+    const uint16_t *w = weights + 4 * run.x;
+    for (int i = 0; i < 4 * (run.end - run.x); i++) {
+      uint16_t sum = p[i] * (256 - w[i]) + p[i + 4] * w[i] + 128;
+      out[i] = sum >> 8;
+    }
+  }
+}
+
+static void _align_motion(MotionFade &m, const Camera &src, const cui_color *source_pixels, const Camera &view) {
+  m.overlap = (Bounds){0};
+  m.active = m.presented = false;
+  double scale = view.scale / src.scale;
+  double x0 = fma(view.left, scale, -src.left) + view.offset_x * scale - src.offset_x;
+  double y0 = fma(view.top, scale, -src.top) + view.offset_y * scale - src.offset_y;
+  if (!(scale > 0) || !isfinite(x0) || !isfinite(y0)) return;
+  int w = view.width, h = view.height;
+  int left = (int)fmin(w, fmax(0, ceil(-x0 / scale)));
+  int right = (int)fmin(w, fmax(0, floor((src.width - 1 - x0) / scale) + 1));
+  int top = (int)fmin(h, fmax(0, ceil(-y0 / scale)));
+  int bottom = (int)fmin(h, fmax(0, floor((src.height - 1 - y0) / scale) + 1));
+  if (left >= right || top >= bottom) return;
+  size_t bytes = (size_t)w * h * sizeof *m.prior;
+  if (!m.prior) m.prior = malloc(bytes);
+  if (!m.output) m.output = malloc(bytes);
+  if (!m.prior || !m.output) return;
+  m.overlap = (Bounds){left, top, right, bottom};
+  if (_aligned(src, view) && x0 == trunc(x0) && y0 == trunc(y0)) {
+    for (int y = top; y < bottom; y++)
+      memcpy(m.prior + (size_t)y*w + left, source_pixels + (size_t)(y+(int)y0)*w + (left+(int)x0),
+             (right - left) * sizeof *m.prior);
+    return;
+  }
+  MotionRun *runs = malloc((size_t)w * sizeof *runs);
+  uint16_t *weights = malloc((size_t)4 * w * sizeof *weights);
+  cui_color *lines = malloc((size_t)2 * w * sizeof *lines);
+  defer free(runs);
+  defer free(weights);
+  defer free(lines);
+  if (!runs || !weights || !lines) { m.overlap = (Bounds){0}; return; }
+  int count = 0;
+  for (int x = left; x < right; x++) {
+    MotionTap tap = _motion_tap(x0 + x * scale, src.width);
+    if (!count || tap.index != runs[count - 1].from + x - runs[count - 1].x)
+      runs[count++] = (MotionRun){x, x, tap.index};
+    runs[count - 1].end = x + 1;
+    for (int c = 0; c < 4; c++) weights[4*x + c] = tap.weight;
+  }
+  int saved[2] = {-1, -1};
+  for (int y = top; y < bottom; y++) {
+    MotionTap v = _motion_tap(y0 + y * scale, src.height);
+    for (int row = v.index; row <= v.index + 1; row++) {
+      if (saved[row % 2] == row) continue;
+      saved[row % 2] = row;
+      const cui_color *source = source_pixels + (size_t)row * src.width;
+      cui_color *line = lines + row % 2 * w;
+      _motion_row(line, source, weights, runs, count);
+    }
+    const cui_color *a = lines + v.index % 2 * w + left;
+    const cui_color *b = lines + (1 - v.index % 2) * w + left;
+    _blend_span(m.prior + (size_t)y * w + left, b, a, a, right - left, v.weight, 0);
+  }
+}
+
+const cui_color *Raster.shown(const Raster &r) => r.motion.active ? r.motion.output : r.display;
+
+bool Raster.present(Raster &r, double now, double duration) {
+  bool changed = _present_detail(r, now, duration);
+  MotionFade *m = &r.motion;
+  bool was_active = m->active;
+  if (duration <= 0 || r.flight.id || r.camera.width < 2 || r.camera.height < 2) {
+    MotionFade.close(*m);
+    return changed || was_active;
+  }
+  if (!m->presented) {
+    m->started = now;
+    m->presented = true;
+  }
+  Bounds area = m->overlap;
+  double time = fmin(1, fmax(0, (now - m->started) / .060));
+  // The previous image starts at 40% opacity and reaches zero after 60 ms.
+  int opacity = (int)round(256 * .4 * (1 - _ease(time)));
+  if (!changed && was_active && opacity == m->opacity) return false;
+  m->opacity = opacity;
+  m->active = area.right > area.x && opacity > 0;
+  if (m->active) {
+    int w = r.camera.width;
+    if (area.x || area.right != w || area.y || area.bottom != r.camera.height)
+      memcpy(m->output, r.display, (size_t)w * r.camera.height * sizeof *m->output);
+    for (int y = area.y; y < area.bottom; y++) {
+      size_t i = (size_t)y * w + area.x;
+      _blend_span(m->output + i, m->prior + i, r.display + i, r.display + i, area.right - area.x, opacity, 0);
+    }
+  } else if (m->prior || m->output) {
+    MotionFade.close(*m);
+    m->presented = true;
+  }
+  return changed || m->active || was_active;
 }
 
 static void _advance(Raster &r) {

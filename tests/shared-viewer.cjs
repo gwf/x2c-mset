@@ -44,9 +44,19 @@ async function checkTwoWheels(page) {
         core._view_frame(320, 240, index + 1);
       }
       core._view_present(2, 0);
-      const at = Number(core._view_pixels());
-      const hash = await crypto.subtle.digest('SHA-256', core.HEAPU8.slice(at, at + 320 * 240 * 4));
-      hashes.push(Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join(''));
+      async function recordFrame() {
+        const at = Number(core._view_pixels());
+        const hash = await crypto.subtle.digest('SHA-256', core.HEAPU8.slice(at, at + 320 * 240 * 4));
+        hashes.push(Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join(''));
+      }
+      await recordFrame();
+      core._view_present(2, .5);
+      core._view_scroll(160, 120, -.5 * direction * (pass === 1 ? .025 : .375));
+      core._view_frame(320, 240, 2.1);
+      for (const time of [2.1, 2.13, 2.161]) {
+        core._view_present(time, .5);
+        await recordFrame();
+      }
     }
     return hashes;
   });

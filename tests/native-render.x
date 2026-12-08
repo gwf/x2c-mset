@@ -280,6 +280,37 @@ static void _check_reduced_history(const MapSettings &s, const ColorRamp &ramp) 
     _require(!r.pixels[i].r && !r.pixels[i].g && !r.pixels[i].b, "recolor reused old reduced colors");
 }
 
+// Hold a red vertical bar at one world position. Zoom out by two, so the bar
+// moves from column 12 to column 6. The uncovered right half stays blue.
+static void _check_motion_fade(const MapSettings &s, const ColorRamp &ramp) {
+  Raster r = {0};
+  defer r.close();
+  Camera src = {.width = 32, .height = 16, .scale = .001};
+  _require(r.set_view(src, s, ramp), "could not start opacity fixture");
+  _settle(r);
+  for (int i = 0; i < 512; i++)
+    r.pixels[i] = r.display[i] = i % 32 == 12 ? CUI_RGB(0xff0000) : CUI_RGB(0);
+  r.present(0, .5);
+  Camera dst = src;
+  dst.scale *= 2;
+  _require(r.set_view(dst, s, ramp), "could not zoom opacity fixture");
+  for (int i = 0; i < 512; i++) r.pixels[i] = r.display[i] = CUI_RGB(0x0000ff);
+  r.present(1, .5);
+  _require(r.shown()[6].r == 102 && r.shown()[6].b == 153, "wrong initial motion opacity");
+  _require(!r.shown()[12].r && r.shown()[20].b == 255, "motion trail or unpainted edge");
+  _require(!r.pixels[6].r && !r.display[6].r, "opacity changed the refinement source");
+  r.present(1.030, .5);
+  _require(r.shown()[6].r == 51, "wrong midpoint of motion fade");
+  r.present(1.061, .5);
+  _require(!r.motion.active && r.shown()[6].b == 255, "motion history survived its deadline");
+  _require(r.set_view(src, s, ramp), "could not return to cached grid");
+  r.present(1.070, .5);
+  _require(!r.motion.active && r.shown()[12].r == 255, "exact cache return was blurred");
+  _require(r.set_view(dst, s, ramp), "could not repeat zoom");
+  r.present(1.080, 0);
+  _require(!r.motion.active && r.shown() == r.display, "disabled fade retained history");
+}
+
 static void _check_transitions(const MapSettings &s, const ColorRamp &ramp) {
   Raster r = {0};
   defer r.close();
@@ -438,6 +469,17 @@ static void _two_wheels(const char *path, const MapSettings &s, const ColorRamp 
     _require(overlap > W * H / 4, "insufficient overlapping coverage");
     if (direction < 0 && pass == 2) _require(exposed > W * H / 8, "insufficient margin coverage");
     _require(out.write_all(r.display, W * H * sizeof *r.display), "could not write two-wheel fixture");
+    // Reverse during motion, then sample the same camera at the midpoint and
+    // after the fade. The Wasm test uses the same clock for byte comparison.
+    r.present(2, .5);
+    last.scroll(W, H, W / 2, H / 2, -.5 * octaves);
+    _require(last.frame(r, W, H, 2.1, s, ramp), "could not reverse wheel fixture");
+    double times[] = {2.1, 2.13, 2.161};
+    for (int k = 0; k < 3; k++) {
+      r.present(times[k], .5);
+      _require(r.motion.active == (k < 2), "wrong motion fade lifetime");
+      _require(out.write_all(r.shown(), W * H * sizeof *r.display), "could not write timed motion fixture");
+    }
   }
   _require(out.close() == 0, "could not close two-wheel fixture");
 }
@@ -462,6 +504,7 @@ int main(int argc, char **argv) {
   _check_sparse_edge();
   _check_pan_grid(s, ramp);
   _check_transitions(s, ramp);
+  _check_motion_fade(s, ramp);
   double scale = home_scale(320, 240) / 16;
   Camera c = centered_camera(320, 240, -.738, .135, scale);
   _require(r.set_view(c, s, ramp), "could not set camera");
