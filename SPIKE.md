@@ -105,7 +105,47 @@ The reduction in outward sparkle also cost some fidelity on this fixture. At 12 
 
 ### Reproduce the gestures
 
-Run `node tests/gesture-timing.cjs <frozen-still.html URL> <spike-shared.html URL>` with the two viewers served locally. Add `--edges` and supply the spike URL to repeat the delayed-worker perimeter check. Run `python3 tests/native-gestures.py 55f3cd5` for the native timing test on a 2× display. It builds the specified revision in a temporary directory and opens a dedicated window for each gesture.
+Run `node tests/gesture-timing.cjs <frozen-still.html URL> <spike-shared.html URL>` for headless Chrome. Use `python3 tests/native-gestures.py HEAD --runs 1` for the native offscreen replay. Add `--edges` to either command to withhold new worker results and check the four-pixel perimeter on the exterior path.
+
+The native replay creates a CUI software surface and sends drag and wheel input through the viewer's normal input hook. It exercises the native draw loop, worker pool and texture upload without opening a window. Its timing includes software rendering. For AppKit delivery and window timing, the harness has an explicit `--window` option. That mode activates windows on the login desktop where it runs.
+
+## Inward sparkle and reversals at `228afe6`
+
+Magnifying one completed image reproduced the inward sparkle. We replayed the 5.12× to 40.94× boundary zoom, counted one-frame outliers in the same 384×384 crop, and changed worker delivery and fading independently.
+
+| Viewer | Normal | Worker results held | Fade disabled | Both |
+| --- | ---: | ---: | ---: | ---: |
+| Previous spike browser, 55f3cd5 | 23.1 | 22.0 | 23.1 | 23.9 |
+| Previous spike native, 55f3cd5 | 26.5 | 26.5 | 26.5 | 26.5 |
+| Frozen browser, ba2033a | 1.0 | 23.0 | — | — |
+
+During magnification the shared renderer now averages the interpolated source across a small interval. The interval grows from zero at the original scale to one source pixel at 8/7 magnification. This softens isolated peaks between exact renders. Returning to an aligned image restores the original pixels. The horizontal and vertical filters run in x2c on both hosts.
+
+Comparing three consecutive frames at matching cameras controls for coalesced inputs. On 43 matching native triples, the previous and revised spikes averaged 19.6 and 5.7 outliers. On 42 matching browser triples, they averaged 24.1 and 6.2. At 12 inward camera positions, mean absolute RGB error on the 0–255 scale moved from 2.91 to 2.95 on native and from 2.91 to 2.97 in Chrome. The frozen viewer measured 3.36.
+
+Reversals changed direction on wheel event 25 of 48, with no pause. Each viewer reached at least a 2.5× change in magnification and returned to its starting camera. These counts average all sampled frame triples in each individual capture.
+
+| Gesture | Frozen browser | Shared browser | Shared native |
+| --- | ---: | ---: | ---: |
+| Inward | 0.8 | 6.0 | 7.5 |
+| Outward then inward | 78.5 | 27.0 | 27.1 |
+| Inward then outward | 17.3 | 21.2 | 23.2 |
+
+### Slow frames
+
+On the previous spike, one 25.2 ms browser reversal interval included 8.4 ms reprojecting source images within an 8.6 ms camera update. The same interval included 4.5 ms accepting worker results and 0.1 ms submitting the canvas upload. A 25.5 ms native inward interval included 5.0 ms of projection and 1.0 ms of texture upload. The incoming AppKit callback waited 12.8 ms on the main queue. These observations cover CPU work and queue delay. They do not measure physical display latency.
+
+The shared renderer now blends contiguous opaque spans together and checks individual alpha values only for sparse sources. In paired browser traces, median projection time went from 5.7 to 4.0 ms outward, 6.3 to 5.2 ms inward, and 7.3 to 6.3 ms on the inward-first reversal.
+
+The table gives the median of the per-run p95 gaps between changed-camera frames, in milliseconds. Each host received 48 drag or wheel events over 800 ms at 1536×1024. We ran six trials per browser and three in an AppKit window. Native measurements use texture submissions. Chrome measurements observe canvas changes on animation frames. Capturing pixels and reading back edges ran separately.
+
+| Viewer | Pan | Outward | Inward | Out then in | In then out |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Frozen browser, ba2033a | 17.5 | 17.4 | 17.6 | 20.6 | 17.3 |
+| Shared browser | 17.4 | 24.4 | 23.1 | 21.6 | 23.8 |
+| Shared native window | 25.0 | 18.6 | 25.4 | 25.1 | 25.5 |
+
+With worker results held after the initial view settled, the four-pixel perimeter contained zero black pixels on the exterior pan, outward zoom and both reversal paths. We checked 184 changed-camera frames in Chrome and 192 native display buffers submitted to the texture. This check distinguishes missing edge coverage from legitimate black pixels inside the Mandelbrot set.
 
 ## Remaining differences
 
