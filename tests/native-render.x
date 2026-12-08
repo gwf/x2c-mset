@@ -174,6 +174,35 @@ static void _check_coverage_edge(const MapSettings &s, const ColorRamp &ramp) {
   _require(r.set_view(c, s, ramp) && !r.accept(late), "stale margin worker replaced the cache");
 }
 
+static void _check_early_margin(const MapSettings &s, const ColorRamp &ramp) {
+  Raster r = {0};
+  defer r.close();
+  Camera c = centered_camera(192, 128, -.2187530563, .7717757571, home_scale(192, 128) / 487941);
+  _require(r.set_view(c, s, ramp), "could not open interrupted view");
+  RenderJob job = {0};
+  while (r.next(job) && job.kind != SURROUND_JOB) { job.run(); r.accept(job); }
+  _require(r.step && job.kind == SURROUND_JOB, "margin waited for full detail");
+  Camera wider = centered_camera(192, 128, -.2187530563, .7717757571, c.scale * 2);
+  _require(r.set_view(wider, s, ramp), "could not interrupt margin sampling");
+  job.run();
+  _require(r.accept(job), "camera motion discarded valid surrounding samples");
+  while (!r.surroundings.colors && r.step) r.batch();
+  _require(r.step && r.surroundings.colors && r.surroundings.camera.scale == c.scale,
+           "original surrounding grid failed to finish during refinement");
+  _require(r.set_view(c, s, ramp) && r.covered, "reversal lost the sampled margin");
+}
+
+static void _check_coarse_interpolation(void) {
+  Camera c = {.width = 24, .height = 8, .scale = 1};
+  cui_color colors[] = {CUI_RGB(0), CUI_RGB(0xffffff), CUI_RGB(0)};
+  cui_color result[24 * 8] = {0};
+  SampleImage image = {.camera = c, .step = 8, .colors = colors};
+  Raster r = {.display = result, .flight = {.current = image}};
+  r.paint_flight(c);
+  _require(result[0].r == 0 && result[4].r == 128 && result[8].r == 255,
+           "coarse preview shifted or softened its sample centers");
+}
+
 static void _check_pan_grid(const MapSettings &s, const ColorRamp &ramp) {
   Raster r = {0};
   defer r.close();
@@ -346,6 +375,8 @@ int main(int argc, char **argv) {
   _check_interrupted_preview(s, ramp);
   _check_minification();
   _check_magnification();
+  _check_coarse_interpolation();
+  _check_early_margin(s, ramp);
   _check_reduced_history(s, ramp);
   _check_coverage_edge(s, ramp);
   _check_sparse_edge();

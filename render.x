@@ -5,7 +5,7 @@
 #include <float.h>
 #include <stdlib.h>
 
-enum { PREVIEW_STEP = 16, PREVIEW_LIMIT = 2048, DETAIL_LIMIT = 65536, BATCH = 64, TILE_WIDTH = 64, TILE_HEIGHT = 16 };
+enum { PREVIEW_STEP = 16, PREVIEW_LIMIT = 2048, DETAIL_LIMIT = 65536, BATCH = 64, JOBS_PER_BATCH = 16, TILE_WIDTH = 64, TILE_HEIGHT = 16 };
 
 typedef struct Camera {
   double left, top, scale, offset_x, offset_y;
@@ -66,7 +66,7 @@ static void _color_samples(cui_color *pixels, const float *samples, int count,
 }
 
 // Jobs contain values only. A worker never sees a pointer into the owner's raster.
-enum { VIEW_JOB, FLIGHT_JOB, MARGIN_JOB };
+enum { VIEW_JOB, FLIGHT_JOB, MARGIN_JOB, SURROUND_JOB };
 typedef struct RenderJob {
   unsigned generation;
   int kind;
@@ -285,6 +285,9 @@ typedef struct Bounds { int x, y, right, bottom; } Bounds;
 typedef struct Tile { int x, y, contrast; } Tile;
 typedef struct Raster {
   Camera camera;
+  SampleImage surroundings, pending_surroundings;
+  int surround_cursor, surround_received;
+  unsigned surround_generation;
   SampleImage backdrop, margin, detail_margin, pending_margin;
   int margin_cursor, margin_received;
   MapSettings settings;
@@ -305,6 +308,8 @@ typedef struct Raster {
 } Raster;
 
 void Raster.close(Raster &r) {
+  r.surroundings.close();
+  r.pending_surroundings.close();
   r.backdrop.close();
   r.margin.close();
   r.detail_margin.close();
@@ -559,7 +564,8 @@ static Bounds _project_rect(const Camera &c, cui_color *pixels, SampleImage &ima
   if (width <= 2) {
     // Keep the exact grid sharp. Widen the filter on either side of
     // unit scale so subpixel changes cannot flash a single source sample.
-    double aperture = fmin(1, 8 * fabs(1 - width));
+    // Coarse samples interpolate from center to center, as in the frozen viewer.
+    double aperture = step == 1 ? fmin(1, 8 * fabs(1 - width)) : 0;
     if (!_resample_rows(pixels + at, target ? target->spacing + at : NULL, c.width, spacing, image.sparse, fresh, colors,
                    cols, rows, right-left, bottom-top, (x0 + left*ratio)/step, (y0 + top*ratio)/step, width, aperture)) return (Bounds){0};
     return painted;
@@ -598,20 +604,37 @@ void Raster.paint_flight(Raster &r, const Camera &view) {
   r.dirty = true;
 }
 
-static void _paint_layers(Raster &r, SampleImage *layers[7], Bounds clip) {
+// Reuse an opaque grid through a wheel burst when it covers all four edges
+// and its projected cells are small enough to show the surrounding structure.
+static bool _inside_grid(const Camera &src, const Camera &view, double ratio, double padding) {
+  double x = fma(view.left, ratio, -src.left) + view.offset_x * ratio - src.offset_x;
+  double y = fma(view.top, ratio, -src.top) + view.offset_y * ratio - src.offset_y;
+  double pad_x = padding * view.width, pad_y = padding * view.height;
+  return x - pad_x * ratio >= -.5 && y - pad_y * ratio >= -.5 &&
+         x + (view.width - 1 + pad_x) * ratio < src.width - .5 &&
+         y + (view.height - 1 + pad_y) * ratio < src.height - .5;
+}
+
+static bool _covers_motion(const SampleImage &image, const Camera &view) {
+  if (!image.colors) return false;
+  double ratio = view.scale / image.camera.scale;
+  return image.step <= 32 * ratio && _inside_grid(image.camera, view, ratio, 0);
+}
+
+static void _paint_layers(Raster &r, SampleImage *layers[8], Bounds clip) {
   if (clip.x >= clip.right || clip.y >= clip.bottom) return;
-  for (int i = 0; i < 7; i++) _project_rect(r.camera, r.pixels, *layers[i], &r, clip, false);
+  for (int i = 0; i < 8; i++) _project_rect(r.camera, r.pixels, *layers[i], &r, clip, false);
 }
 
 // For a fresh clip, the finest opaque source can be copied without checking
 // the destination at each pixel. Only its exposed margins need other sources.
 static void _paint_sources(Raster &r, Bounds clip, bool fresh) {
   if (clip.x >= clip.right || clip.y >= clip.bottom) return;
-  SampleImage *layers[] = {&r.backdrop, &r.margin, &r.detail_margin, &r.history[2], &r.history[1], &r.history[0], &r.preview};
+  SampleImage *layers[] = {&r.backdrop, &r.surroundings, &r.margin, &r.detail_margin, &r.history[2], &r.history[1], &r.history[0], &r.preview};
   if (!fresh) { _paint_layers(r, layers, clip); return; }
   SampleImage *best = NULL;
   int finest = 255;
-  for (int i = 0; i < 7; i++) {
+  for (int i = 0; i < 8; i++) {
     if (!layers[i]->colors) continue;
     int spacing = _projected_spacing(r.camera, *layers[i]);
     if (spacing < finest || (spacing == finest && layers[i]->camera.width >= best->camera.width)) {
@@ -641,6 +664,7 @@ void Raster.recolor(Raster &r, const MapSettings &s, const ColorRamp &ramp) {
   r.projected = false;
   r.settings = s;
   r.ramp = ramp;
+  r.surroundings.recolor(s, ramp);
   r.backdrop.recolor(s, ramp);
   _smooth_backdrop(r.backdrop);
   r.margin.recolor(s, ramp);
@@ -752,6 +776,11 @@ bool Raster.set_view(Raster &r, Camera view, const MapSettings &s, const ColorRa
   next.last_frame = r.last_frame;
   next.dirty = true;
   next.projected = !next.step || !aligned || !r.fading;
+  next.surroundings = r.surroundings; r.surroundings = (SampleImage){0};
+  next.pending_surroundings = r.pending_surroundings; r.pending_surroundings = (SampleImage){0};
+  next.surround_cursor = r.surround_cursor;
+  next.surround_received = r.surround_received;
+  next.surround_generation = r.surround_generation;
   next.detail_margin = r.detail_margin; r.detail_margin = (SampleImage){0};
   next.margin = r.margin; r.margin = (SampleImage){0};
   next.backdrop = r.backdrop;
@@ -768,6 +797,7 @@ bool Raster.set_view(Raster &r, Camera view, const MapSettings &s, const ColorRa
     _paint_sources(next, (Bounds){0, kept.y, kept.x, kept.bottom}, true);
     _paint_sources(next, (Bounds){kept.right, kept.y, w, kept.bottom}, true);
     _paint_sources(next, (Bounds){0, kept.bottom, w, h}, true);
+    if (_covers_motion(next.surroundings, view)) next.covered = true;
     // Restrict every pass to the region that still lacks published exact pixels.
     Bounds work = {0, 0, w, h};
     if (kept.right > kept.x && kept.bottom > kept.y) {
@@ -978,8 +1008,49 @@ static bool _take_margin(Raster &r, RenderJob &job) {
   return false;
 }
 
+static int _surround_step(const Camera &c, int step, size_t limit) {
+  while ((size_t)((c.width + step - 1) / step) * ((c.height + step - 1) / step) > limit) step *= 2;
+  return step;
+}
+
+// Start visible samples first. Sample a wider grid alongside them and finish
+// it at its original world coordinates even if wheel input changes the camera.
+static bool _take_surroundings(Raster &r, RenderJob &job) {
+  SampleImage *next = &r.pending_surroundings;
+  if (!next->samples) {
+    if (!r.samples) return false;
+    if (r.step && !r.points) return false;
+    Camera c = r.camera;
+    Camera src = r.surroundings.camera;
+    if (r.surroundings.colors) {
+      double ratio = c.scale / src.scale;
+      // Keep a quarter viewport of padding across small drags and wheel ticks.
+      if (ratio >= .5 && _inside_grid(src, c, ratio, .25) &&
+          r.surroundings.step == _surround_step(src, PREVIEW_STEP / 2, 262144)) return false;
+    }
+    c.left -= c.width; c.top -= c.height;
+    c.width *= 3; c.height *= 3;
+    // At cold start, publish a small grid before spending the larger budget.
+    int step = r.surroundings.colors ? _surround_step(c, PREVIEW_STEP / 2, 262144)
+                                     : _surround_step(c, PREVIEW_STEP * 2, 16384);
+    size_t count = (size_t)((c.width + step - 1) / step) * ((c.height + step - 1) / step);
+    next->samples = malloc(count * sizeof *next->samples);
+    next->colors = malloc(count * sizeof *next->colors);
+    if (!next->samples || !next->colors) { SampleImage.close(*next); return false; }
+    next->camera = c;
+    next->step = step;
+    r.surround_cursor = r.surround_received = 0;
+    r.surround_generation++;
+  }
+  // Reserve most worker slots for the visible view, including on slow orbits.
+  int batches = r.limit == PREVIEW_LIMIT ? 1 : 2;
+  if (r.step && r.surround_cursor - r.surround_received >= batches * JOBS_PER_BATCH * BATCH) return false;
+  return _take_row(*next, r.surround_cursor, r.surround_generation, SURROUND_JOB, job);
+}
+
 bool Raster.next(Raster &r, RenderJob &j) {
   if (r.flight.id) return r.flight.take(j);
+  if (_take_surroundings(r, j)) return true;
   while (r.step) {
     if (r.tile == r.tile_count) {
       if (r.outstanding) return false;
@@ -1017,6 +1088,26 @@ bool Raster.accept(Raster &r, const RenderJob &j) {
     if (!r.flight.id || j.generation != r.flight.generation) return false;
     memcpy(r.flight.next.samples + j.x, j.samples, j.count * sizeof(float));
     r.flight.received += j.count;
+    return true;
+  }
+  if (j.kind == SURROUND_JOB) {
+    SampleImage *next = &r.pending_surroundings;
+    if (!next->samples || j.generation != r.surround_generation) return false;
+    memcpy(next->samples + j.x, j.samples, j.count * sizeof(float));
+    r.surround_received += j.count;
+    Camera c = next->camera;
+    int step = next->step;
+    if (r.surround_received == ((c.width + step - 1) / step) * ((c.height + step - 1) / step)) {
+      SampleImage.recolor(*next, r.settings, r.ramp);
+      r.surroundings.close();
+      r.surroundings = *next;
+      *next = (SampleImage){0};
+      if (r.step) {
+        _project(r.camera, r.pixels, r.surroundings, &r);
+        r.dirty = true;
+        r.projected = false;
+      }
+    }
     return true;
   }
   if (j.generation != r.generation) return false;
@@ -1059,11 +1150,11 @@ void Raster.batch(Raster &r) {
 
 // Each host can send several small jobs together. Navigation cancels their
 // effect through the generation on each job, even if the worker finishes later.
-typedef struct RenderBatch { int count; RenderJob jobs[16]; } RenderBatch;
+typedef struct RenderBatch { int count; RenderJob jobs[JOBS_PER_BATCH]; } RenderBatch;
 
 bool Raster.take(Raster &r, RenderBatch &b) {
   b.count = 0;
-  while (b.count < 16 && r.next(b.jobs[b.count])) b.count++;
+  while (b.count < JOBS_PER_BATCH && r.next(b.jobs[b.count])) b.count++;
   return b.count > 0;
 }
 

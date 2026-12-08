@@ -265,9 +265,29 @@ One separate timing run per build measured p95 gaps between Chrome presentations
 | Previous, bc871bf | 18.5 | 18.1 | 17.6 | 17.5 |
 | Frozen, ba2033a | 17.8 | 17.4 | 18.8 | 17.4 |
 
+## Zoom-out before the current view finishes
+
+The frozen viewer at `ba2033a` and the standalone main branch use the same browser drawing code. At the default 100% blur, Chrome interpolates coarse samples linearly, with each sample centered on its world coordinate. The previous shared renderer averaged two interpolated positions per axis. At an eight-pixel sample center, the previous filter assigned 50% of the weight to the center and 25% to each neighbor along each axis. The shared renderer now uses linear interpolation for magnified coarse grids. It still filters moving full-resolution history and smooths the sparse emergency backdrop. Both viewers default to a 500 ms refinement fade. The frozen viewer retains two time averages and reprojects them during a gesture. The shared viewer uses one exponential blend.
+
+After the first visible jobs start, the same workers sample an area three viewport widths by three viewport heights. On cold start, a coarse grid of up to 16,384 samples provides coverage while a finer grid of up to 262,144 samples is prepared. The grids stay in world coordinates through camera changes. During visible refinement, the renderer limits the number of outstanding surrounding samples to one or two batches' worth. Both hosts postpone new visible work for a covered zoom burst. They resume after a 50 ms pause or when the sampled image no longer covers the view at sufficient resolution.
+
+A 2104×2390 backing canvas reproduced the rectangular gradient at the recording location, near 487,941×. A headless Chrome replay began each gesture during the two-pixel pass and zoomed out to approximately 227,633×. In each captured frame with at least 22% reduction in projected width, we compared adjacent-pixel color differences in strips immediately outside and inside the left edge of the original viewport. We measured a 352×400 thumbnail. The weakest outside-to-inside contrast ratio rose from about 0.01 on the previous spike to 0.50 during zoom-out, 0.53 during out-then-in and 0.56 during in-then-out. A difference in sharpness is still visible. At the earliest 16-pixel pass the results varied more. The revised minimum ratios were 0.36, 0.81 and 0.41 on one run.
+
+At 1536×1024, a separate 36-event Chrome replay started while the final one-pixel pass was running. We followed matching world positions through three visible camera frames. A one-frame excursion required a peak or dip of more than 20 channel levels against both adjacent frames. The table shows the percentage of valid probes in a 160×384 exposed-side crop.
+
+| Viewer | Zoom out | Out then in | In then out |
+| --- | ---: | ---: | ---: |
+| Earlier shared renderer | 5.600% | 4.900% | 2.541% |
+| Revised shared renderer | 0.154% | 0.157% | 0.166% |
+| Frozen browser | 0.015% | 0.001% | 0.010% |
+
+In the 384×384 center crop, the revised percentages were 3.706%, 3.955% and 0.976%. The frozen viewer measured 4.005%, 1.374% and 0.005%. These figures include differences from resampling fine detail. On the same three gestures, offscreen native began during the four-pixel pass. In the exposed strip at the widest view, mean absolute RGB error against a fully computed image fell from 33.48, 31.96 and 33.04 to 26.79 in all three cases. Native had few one-frame excursions in either build. The two hosts reached different refinement levels before input.
+
+On a separate cold navigation to the 487,941× scene, Chrome finished the visible samples at 588 ms on the previous build and 668 ms on the revision, measured from navigation start in one run each. The wide grid trades some time to full detail for coverage when motion interrupts refinement.
+
 ## Remaining differences
 
-The original browser scatters individual high-contrast pixels across 16 waves and refines its offscreen margin. The shared renderer schedules viewport tiles first and prepares two offscreen margins once the visible pixels are complete. The order of refinement and the fade during a reversal still differ. Long interactive sessions, memory pressure, and other browsers remain unverified.
+The original browser scatters individual high-contrast pixels across 16 waves and refines its offscreen margin. The shared renderer samples wide surroundings during visible refinement and prepares two additional offscreen margins after the visible pixels are complete. The order of refinement and the fade during a reversal still differ. Long interactive sessions, memory pressure, and other browsers remain unverified.
 
 ## Run the comparison
 

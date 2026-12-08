@@ -18,7 +18,7 @@ typedef struct Explorer {
   int texture_width, texture_height;
   bool dragging, inside, keyboard_controls;
   cui_vec2 pointer, down;
-  double last_click, last_camera_change, reveal, density;
+  double last_click, last_camera_change, last_zoom_change, reveal, density;
   Navigation nav;
 } Explorer;
 
@@ -54,14 +54,17 @@ static bool _draw_frame(Explorer &e) {
   if (w < 1 || h < 1) return true;
 
   unsigned generation = e.raster.generation;
+  double scale = e.raster.camera.scale;
   if (!e.nav.frame(e.raster, w, h, now, *mandelbrot_footer_state(), e.ramp)) {
     fprintf(stderr, "Could not allocate the view.\n");
     return false;
   }
+  if (scale && scale != e.raster.camera.scale) e.last_zoom_change = now;
   if (generation != e.raster.generation) e.last_camera_change = now;
-  // Return to AppKit promptly while the camera moves. Workers still run and
-  // completed batches are collected on every frame.
-  e.workers.frame(e.raster, now - e.last_camera_change < 1.0 / 30 ? 0 : .005);
+  // Use the sampled view through a zoom burst. Resume refinement after the
+  // same 50 ms pause used by the browser, or as soon as coverage runs out.
+  if (e.nav.flight_to || !e.raster.covered || now - e.last_zoom_change >= .05)
+    e.workers.frame(e.raster, now - e.last_camera_change < 1.0 / 30 ? 0 : .005);
   if (e.raster.present(now, .5) && !_upload_texture(e)) return false;
 
   double max_zoom = e.nav.max_zoom(w, h);
