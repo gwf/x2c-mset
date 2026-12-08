@@ -232,9 +232,42 @@ On matched three-frame sequences, mean inward one-frame outliers per 384×384 cr
 
 Offscreen native frame timing varied across runs. In the contemporaneous three-run comparison, inward p95 gaps rose from 22.0 to 26.9 ms and inward-first reversal gaps fell from 27.6 to 24.4 ms. A second revised run pair measured 24.7 and 22.2 ms respectively. With workers held and the same 48 camera positions, native inward projection p95 alone fell from 3.75 to 2.80 ms and inward-first reversal from 3.76 to 3.05 ms. The complete native frame loop still has an inward timing gap. AppKit window latency was not measured.
 
+## Removing the visible frame at `05bd730`
+
+The second web recording showed a band around cached detail and stripes during a drag. Extending the outermost color up to 48 pixels into the image created a rectangular border. The previous seam check measured only adjacent pixels across one edge. It missed the rest of the band.
+
+After the visible samples finish, workers sample a region twice the viewport width and height on a coarse grid. They then refine a region 1.5 times the width and height, at full resolution when it fits within 4,194,304 samples. At 1536×1024, the two completed sample and color buffers use 30 MiB before reduced-resolution copies. A replacement grid temporarily needs additional storage. Interior points come from the completed view. Both hosts project these samples at their world coordinates. Neither adds an edge color to the detailed image. The extra work runs after the visible image settles. On one 1536×1024 Chrome replay, both margins finished another 96 ms later at 5.12× and 1,158 ms later at 2,600.60×. Large gestures and early interruptions can still expose coarser coverage.
+
+During a pan, each preview pass now samples the same world grid. A Chrome replay stopped refinement after the 16-pixel pass, dragged diagonally in six increments and reversed. Across 14,808,768 comparisons at matching world coordinates, 2,227,617 exceeded 12 levels of mean absolute RGB change on the previous build. All of the revised comparisons were byte-identical. This test holds refinement quality fixed to isolate sparkle caused by moving the grid.
+
+At 2,600.60×, an additional replay prepared the margins and withheld all subsequent worker replies. In the tenth diagonal pan frame, mean absolute RGB error against a fresh numerical render dropped from 24.97 to 0.48 in a 352×700 exposed strip. Both builds preserved the 384×384 overlap exactly. In the tenth outward wheel frame, error in the outer 300×700 strip fell from 27.46 to 11.24. The 384×384 center crop became slightly softer, with error rising from 2.05 to 2.12. These gestures reproduce the artifact class in the recording. The recording contains no camera or input log.
+
+The held-worker replay also tracked an 864×824 region of the original filaments through each zoom. At each fixed world position we bilinearly sampled the three adjacent frames. We counted a flash when one RGB channel peaked or dipped more than 20 levels relative to both neighbors. Over 7,119,360 comparisons, the outward count fell from 42,031 to 823 and the outward-then-inward count fell from 62,967 to 2,152. Those counts include resampling differences and capture no contribution from newly arriving worker results.
+
+### Sparkle during live gestures
+
+The table gives mean one-frame outliers per 384×384 crop against a numerical reference. Both Chrome builds received 48 trusted wheel events per gesture at the 2,600.60× location.
+
+| Chrome viewer | Inward | Outward | Out then in | In then out |
+| --- | ---: | ---: | ---: | ---: |
+| Previous | 0.0 | 42.2 | 70.5 | 2.1 |
+| Revised | 0.0 | 24.8 | 34.6 | 2.1 |
+
+On the established 5.12×–40.94× boundary workload, the same four counts were 0.4, 16.9, 13.6, 8.2 in Chrome, and 1.9, 15.4, 13.3, 12.7 on offscreen native.
+
+The exterior border checks passed on native and Wasm. Across 580 deep Chrome submissions, the two scenes with live and withheld workers produced 0 false-black probes in 44,660 comparisons. Native and Wasm matched the prepared-margin motion fixture.
+
+One separate timing run per build measured p95 gaps between Chrome presentations on the 5.12×–40.94× boundary path, in milliseconds. Concurrent machine load and the single run limit timing conclusions.
+
+| Chrome viewer | Inward | Outward | Out then in | In then out |
+| --- | ---: | ---: | ---: | ---: |
+| Revised | 20.3 | 18.3 | 18.0 | 17.7 |
+| Previous, bc871bf | 18.5 | 18.1 | 17.6 | 17.5 |
+| Frozen, ba2033a | 17.8 | 17.4 | 18.8 | 17.4 |
+
 ## Remaining differences
 
-The original browser scatters individual high-contrast pixels across 16 waves and refines its offscreen margin. The shared renderer prioritizes tiles and uses a coarse interpolated margin. The order of refinement and the fade during a reversal still differ. Long interactive sessions, memory pressure, and other browsers remain unverified.
+The original browser scatters individual high-contrast pixels across 16 waves and refines its offscreen margin. The shared renderer schedules viewport tiles first and prepares two offscreen margins once the visible pixels are complete. The order of refinement and the fade during a reversal still differ. Long interactive sessions, memory pressure, and other browsers remain unverified.
 
 ## Run the comparison
 
