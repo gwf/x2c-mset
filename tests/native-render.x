@@ -178,12 +178,22 @@ static void _check_pan_grid(const MapSettings &s, const ColorRamp &ramp) {
   Raster r = {0};
   defer r.close();
   Camera c = centered_camera(131, 95, -.553, .556, home_scale(131, 95) / 2600);
+  Camera previous = {0};
+  cui_color pixels[131 * 95];
   for (int frame = 0; frame < 3; frame++) {
     _require(r.set_view(c, s, ramp), "could not pan the unfinished grid");
     while (r.step >= PREVIEW_STEP) r.batch();
     Camera grid = r.preview.camera;
     _require(r.preview.colors && !fmod(grid.left, PREVIEW_STEP) && !fmod(grid.top, PREVIEW_STEP),
              "pan shifted the world positions of the preview samples");
+    if (frame) {
+      int dx = (int)(c.left - previous.left), dy = (int)(c.top - previous.top);
+      for (int y = 32; y < c.height - 32; y++) for (int x = 32; x < c.width - 32; x++)
+        _require(!memcmp(r.pixels + y * c.width + x, pixels + (y + dy) * c.width + x + dx,
+                         sizeof *pixels), "coarse color flickered at the same world coordinate");
+    }
+    memcpy(pixels, r.pixels, sizeof pixels);
+    previous = c;
     c.left += frame ? -7 : 7;
     c.top += frame ? 3 : -3;
   }
