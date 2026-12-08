@@ -53,6 +53,18 @@ static void _check_workers(const MapSettings &s, const ColorRamp &ramp) {
   while (workers.active) workers.poll(r, s, ramp, false);
   _require(!r.step && !r.points, "late workers replaced the cached view");
   _settle(r, s, ramp);
+  Camera coast = centered_camera(320, 240, -1.8, .05, home_scale(320, 240) / 8);
+  _require(r.set_view(coast, s, ramp), "could not open margin fixture");
+  while (r.step || workers.active) workers.poll(r, s, ramp, false);
+  Camera outward = centered_camera(320, 240, (coast.left + 160) * coast.scale,
+                                   -(coast.top + 120) * coast.scale, coast.scale * 1.44);
+  _require(r.set_view(outward, s, ramp), "could not project the margin");
+  for (int y = 0; y < 240; y++) for (int x = 0; x < 320; x++) {
+    if (x >= 15 && x < 305 && y >= 15 && y < 225) continue;
+    int i = y * 320 + x;
+    _require(r.samples[i] >= 0 && !r.exact[i], "margin was missing or marked exact");
+  }
+  _settle(r, s, ramp);
 }
 
 int main(int argc, char **argv) {
