@@ -69,6 +69,8 @@ with tempfile.TemporaryDirectory(prefix="mset-gesture-") as temp:
     draw = "    if (!_draw_frame(viewer)) return 1;"
     assert source.count(loop) == source.count(draw) == 1
     if args.edges:
+        if ".raster.shown()" in source:
+            measure = measure.replace("viewer.raster.display[", "viewer.raster.shown()[")
         assert source.count("  e.workers.frame(") == 1
         source = source.replace("  e.workers.frame(", '  if (!getenv("MSET_HOLD")) e.workers.frame(')
     if args.window:

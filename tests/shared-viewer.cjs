@@ -27,13 +27,22 @@ async function checkTwoWheels(page) {
     const p = await (await fetch('./default-palette.json')).json();
     const palette = paletteWithStops(p.seed, p.stops, p.contrast);
     const hashes = [];
-    for (const direction of [-1, 1]) for (const pass of [8, 2, 1]) {
+    async function start() {
       const core = await createRenderer();
       core.HEAPU8.set(palette.colors, Number(core._view_colors()));
       new Float32Array(core.HEAPU8.buffer, Number(core._view_positions()), p.stops).set(palette.positions);
       core._view_palette(p.stops, p.rotation, p.cycles, p.saturation, p.brightness);
       core._view_seek(-.5468087837409003, .5534959793891939, 538424.9067286028);
       core._view_frame(320, 240, 0);
+      return core;
+    }
+    async function recordFrame(core) {
+      const at = Number(core._view_pixels());
+      const hash = await crypto.subtle.digest('SHA-256', core.HEAPU8.slice(at, at + 320 * 240 * 4));
+      hashes.push(Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join(''));
+    }
+    for (const direction of [-1, 1]) for (const pass of [8, 2, 1]) {
+      const core = await start();
       for (const [index, step] of [1, pass].entries()) {
         while (core._view_step() !== step) {
           if (!core._view_take()) throw Error('Wasm refinement stopped before the requested pass');
@@ -44,19 +53,27 @@ async function checkTwoWheels(page) {
         core._view_frame(320, 240, index + 1);
       }
       core._view_present(2, 0);
-      async function recordFrame() {
-        const at = Number(core._view_pixels());
-        const hash = await crypto.subtle.digest('SHA-256', core.HEAPU8.slice(at, at + 320 * 240 * 4));
-        hashes.push(Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join(''));
-      }
-      await recordFrame();
+      await recordFrame(core);
       core._view_present(2, .5);
       core._view_scroll(160, 120, -.5 * direction * (pass === 1 ? .025 : .375));
       core._view_frame(320, 240, 2.1);
       for (const time of [2.1, 2.13, 2.161]) {
         core._view_present(time, .5);
-        await recordFrame();
+        await recordFrame(core);
       }
+    }
+    const core = await start();
+    while (core._view_step()) {
+      if (!core._view_take()) throw Error('Wasm dense wheel fixture did not settle');
+      core._view_run();
+      core._view_accept();
+    }
+    core._view_present(0, .5);
+    for (const [i, octaves] of [-.16, .08].entries()) {
+      core._view_scroll(160, 120, octaves);
+      core._view_frame(320, 240, i + 1);
+      core._view_present(i + 1, .5);
+      await recordFrame(core);
     }
     return hashes;
   });

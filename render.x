@@ -472,14 +472,120 @@ static void _blend_span(cui_color *dest, const cui_color *a, const cui_color *b,
   }
 }
 
+// Windowed sinc reconstruction for a shrinking dense grid. Normalize each
+// subpixel phase independently so a flat field stays exactly the same color.
+typedef struct ReductionKernel { int16_t weight[6]; } ReductionKernel;
+static double _sinc(double x) => fabs(x) < 1e-10 ? 1 : sin(x) / x;
+
+static void _reduction_phases(ReductionKernel *table, double width, double smoothing) {
+  // Ease into the filter near 1:1 and back to the existing filter at the mip boundary.
+  double mix = fmin(1, (width - 1) / .10) * fmin(1, (2 - width) / .25);
+  mix = mix * mix * (3 - 2 * mix);
+  // Use 76.5% of destination Nyquist to suppress one-frame changes at reversals.
+  for (int phase = 0; phase <= 128; phase++) {
+    double t = phase / 128., kernel[6], sum = 0;
+    for (int k = 0; k < 6; k++) {
+      double d = 3.141592653589793 * (k - 2 - t);
+      kernel[k] = _sinc(.765 * d / width) * _sinc(d / 3);
+      sum += kernel[k];
+    }
+    Taps old = _taps(2 + t, width, 6, smoothing);
+    int total = 0;
+    for (int k = 0; k < 6; k++) {
+      int weight = (k == old.a ? old.wa : 0) + (k == old.b ? 256 - old.wa - old.wc : 0) + (k == old.c ? old.wc : 0);
+      table[phase].weight[k] = (int16_t)round(64 * mix * kernel[k] / sum + (1 - mix) * weight / 4);
+      total += table[phase].weight[k];
+    }
+    table[phase].weight[t < .5 ? 2 : 3] += 64 - total;
+  }
+}
+
+typedef struct ReductionColumn { int first; ReductionKernel phase; } ReductionColumn;
+
+static unsigned char _reduce_byte(int16_t sum) {
+  int value = (sum + 32) >> 6;
+  return value < 0 ? 0 : value > 255 ? 255 : value;
+}
+
+static void _reduce_line(cui_color *output, const cui_color *padded, const ReductionColumn *columns, int w) {
+  for (int x = 0; x < w; x++) {
+    const unsigned char *p = (const unsigned char *)(padded + columns[x].first);
+    const int16_t *t = columns[x].phase.weight;
+    unsigned char *dest = (unsigned char *)(output + x);
+    for (int c = 0; c < 4; c++)
+      dest[c] = _reduce_byte(p[c] * t[0] + p[4+c] * t[1] + p[8+c] * t[2] +
+                             p[12+c] * t[3] + p[16+c] * t[4] + p[20+c] * t[5]);
+  }
+}
+
+static bool _reduce_rows(cui_color *pixels, unsigned char *spacing, int pitch, int quality,
+                         const double *sizes, bool fresh, const cui_color *source, int cols, int rows,
+                         int w, int h, double x0, double y0, double width, double smoothing) {
+  ReductionKernel table[129];
+  _reduction_phases(table, width, smoothing);
+  ReductionColumn *columns = malloc((size_t)w * sizeof *columns);
+  cui_color *padded = malloc(((size_t)cols + 5) * sizeof *padded);
+  cui_color *buffer = malloc((size_t)7 * w * sizeof *buffer);
+  if (!columns || !padded || !buffer) {
+    free(columns);
+    free(padded);
+    free(buffer);
+    return false;
+  }
+  for (int x = 0; x < w; x++) {
+    double at = fmax(0, fmin(cols - 1, x0 + x * width));
+    int from = (int)at;
+    columns[x] = (ReductionColumn){from, table[(int)((at - from) * 128 + .5)]};
+  }
+  // Each horizontal row is shared by up to six successive output rows.
+  int saved[6] = {-1, -1, -1, -1, -1, -1};
+  for (int y = 0; y < h; y++) {
+    double at = fmax(0, fmin(rows - 1, y0 + y * width));
+    int top = (int)at;
+    const unsigned char *line[6];
+    for (int k = 0; k < 6; k++) {
+      int row = top + k - 2;
+      if (row < 0) row = 0;
+      if (row >= rows) row = rows - 1;
+      int slot = row % 6;
+      line[k] = (const unsigned char *)(buffer + slot * w);
+      if (saved[slot] == row) continue;
+      saved[slot] = row;
+      const cui_color *src = source + (size_t)row * cols;
+      memcpy(padded + 2, src, (size_t)cols * sizeof *src);
+      padded[0] = padded[1] = padded[2];
+      padded[cols + 2] = padded[cols + 3] = padded[cols + 4] = padded[cols + 1];
+      _reduce_line(buffer + slot * w, padded, columns, w);
+    }
+    ReductionKernel t = table[(int)((at - top) * 128 + .5)];
+    size_t start = (size_t)y * pitch;
+    cui_color *out = fresh ? pixels + start : buffer + 6 * w;
+    unsigned char *restrict dst = (unsigned char *)out;
+    for (int j = 0; j < 4 * w; j++)
+      dst[j] = _reduce_byte(line[0][j]*t.weight[0] + line[1][j]*t.weight[1] + line[2][j]*t.weight[2] +
+                            line[3][j]*t.weight[3] + line[4][j]*t.weight[4] + line[5][j]*t.weight[5]);
+    if (fresh) memset(spacing + start, quality, w);
+    else for (int x = 0; x < w; x++) if (sizes[spacing[start + x]] >= sizes[quality]) {
+      pixels[start + x] = out[x];
+      spacing[start + x] = quality;
+    }
+  }
+  free(buffer);
+  free(padded);
+  free(columns);
+  return true;
+}
+
 static bool _resample_rows(cui_color *pixels, unsigned char *spacing, int pitch, int quality, const double *sizes, bool sparse, bool fresh,
                            const cui_color *source, int cols, int rows, int w, int h,
                            double x0, double y0, double width, double smoothing) {
   Taps *horizontal = malloc((size_t)w * sizeof *horizontal);
   cui_color *lines = malloc(3 * (size_t)w * sizeof *lines);
-  defer free(horizontal);
-  defer free(lines);
-  if (!lines || !horizontal) return false;
+  if (!lines || !horizontal) {
+    free(horizontal);
+    free(lines);
+    return false;
+  }
   for (int x = 0; x < w; x++) horizontal[x] = _taps(x0 + x * width, width, cols, smoothing);
   int saved[3] = {-1, -1, -1};
   double size = sizes ? sizes[quality] : 0;
@@ -527,6 +633,8 @@ static bool _resample_rows(cui_color *pixels, unsigned char *spacing, int pitch,
       }
     }
   }
+  free(horizontal);
+  free(lines);
   return true;
 }
 
@@ -600,6 +708,9 @@ static Bounds _project_rect(const Camera &c, cui_color *pixels, SampleImage &ima
     bool temporal = target && target->motion.overlap.right > target->motion.overlap.x;
     double deviation = step == 1 ? fmin(1, fabs(1 - width) / (temporal ? .25 : .20)) : 0;
     double smoothing = deviation * deviation * (3 - 2 * deviation);
+    if (temporal && step == 1 && !image.sparse && colors == image.colors && width > 1 && width < 2 &&
+        _reduce_rows(pixels+at, target->spacing+at, c.width, spacing, target->sample_sizes, fresh, colors,
+                     cols, rows, right-left, bottom-top, x0+left*ratio, y0+top*ratio, width, smoothing)) return painted;
     if (!_resample_rows(pixels + at, target ? target->spacing + at : NULL, c.width, spacing, target ? target->sample_sizes : NULL, image.sparse, fresh, colors,
                    cols, rows, right-left, bottom-top, (x0 + left*ratio)/step, (y0 + top*ratio)/step, width, smoothing)) return (Bounds){0};
     return painted;

@@ -92,7 +92,7 @@ static void _check_deep_backdrop(const MapSettings &s, const ColorRamp &ramp) {
                               c.scale, 1, w, h, DETAIL_LIMIT);
     for (int i = 0; i < w * h; i++) {
       _require(samples[i] > PREVIEW_LIMIT, "deep exterior fixture changed");
-      cui_color p = r.display[i];
+      cui_color p = r.shown()[i];
       _require(p.a == 255 && (p.r || p.g || p.b), "unfinished orbit flashed black");
     }
     if (!frame) _settle(r);
@@ -101,7 +101,7 @@ static void _check_deep_backdrop(const MapSettings &s, const ColorRamp &ramp) {
   _require(r.set_view(interior, s, ramp), "could not open interior");
   r.present(7, .5);
   for (int i = 0; i < w * h; i++) {
-    cui_color p = r.display[i];
+    cui_color p = r.shown()[i];
     _require(p.a == 255 && !(p.r || p.g || p.b), "backdrop smoothing colored a solid interior");
   }
 }
@@ -130,6 +130,31 @@ static void _check_minification(void) {
   r.paint_flight(dst);
   for (int i = 0; i < 16; i++)
     _require(result[i].r == 128 && result[i].a == 255, "fine stripes aliased when zooming out");
+}
+
+// Four-pixel bands retain contrast during a small reduction. Alternating
+// pixels exceed the destination's Nyquist limit and must lose contrast.
+static void _check_outward_detail(const MapSettings &settings, const ColorRamp &ramp) {
+  enum { W = 64, H = 32 };
+  Camera src = {.width = W, .height = H, .scale = .001};
+  Raster r = {0};
+  defer r.close();
+  _require(r.set_view(src, settings, ramp), "could not open outward detail fixture");
+  _settle(r);
+  unsigned char band[] = {0, 128, 255, 128};
+  for (int i = 0; i < W * H; i++)
+    r.pixels[i] = r.display[i] = (cui_color){band[i % 4], i % 2 ? 0 : 255, 37, 255};
+  r.present(0, .5);
+  Camera dst = src;
+  dst.scale *= 1.125;
+  _require(r.set_view(dst, settings, ramp), "could not reduce stripe fixture");
+  cui_color peak = r.pixels[8 * W + 16];
+  _require(peak.r >= 227 && peak.r <= 235, "four-pixel bands lost contrast on zoom-out");
+  _require(peak.g >= 132 && peak.g <= 148, "alternating pixels aliased on zoom-out");
+  for (int y = 0; y < 28; y++) for (int x = 0; x < 56; x++) {
+    cui_color p = r.pixels[y * W + x];
+    _require(p.b == 37 && p.a == 255, "zoom-out changed a flat channel");
+  }
 }
 
 static void _check_magnification(void) {
@@ -481,6 +506,22 @@ static void _two_wheels(const char *path, const MapSettings &s, const ColorRamp 
       _require(out.write_all(r.shown(), W * H * sizeof *r.display), "could not write timed motion fixture");
     }
   }
+  // Both hosts start at a complete grid, zoom out, then reverse before
+  // refinement. Compare the filtered pixels and the motion-aligned blend.
+  Raster r = {0};
+  defer r.close();
+  Navigation nav = home_navigation();
+  nav.seek(-.5468087837409003, .5534959793891939, 538424.9067286028);
+  _require(nav.frame(r, W, H, 0, s, ramp), "could not open dense wheel fixture");
+  _settle(r);
+  r.present(0, .5);
+  double turns[] = {-.16, .08};
+  for (int i = 0; i < 2; i++) {
+    nav.scroll(W, H, W / 2, H / 2, turns[i]);
+    _require(nav.frame(r, W, H, i + 1, s, ramp), "dense wheel projection failed");
+    r.present(i + 1, .5);
+    _require(out.write_all(r.shown(), W * H * sizeof *r.display), "could not write dense wheel fixture");
+  }
   _require(out.close() == 0, "could not close two-wheel fixture");
 }
 
@@ -496,6 +537,7 @@ int main(int argc, char **argv) {
   _check_deep_backdrop(s, ramp);
   _check_interrupted_preview(s, ramp);
   _check_minification();
+  _check_outward_detail(s, ramp);
   _check_magnification();
   _check_coarse_interpolation();
   _check_early_margin(s, ramp);
