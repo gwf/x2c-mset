@@ -60,6 +60,40 @@ async function main() {
     await page.reload();
     await done();
     assert.equal(await digest(page), zoomed);
+    // A burst and its inverse must return to the identical pixel grid.
+    const anchor = await page.evaluate(() => location.hash);
+    await page.evaluate(() => {
+      const canvas = document.querySelector('canvas');
+      for (const dy of [-75,-75,-75,-75,75,75,75,75])
+        canvas.dispatchEvent(new WheelEvent('wheel', {deltaY:dy, clientX:83, clientY:61, cancelable:true}));
+    });
+    await done();
+    assert.equal(await page.evaluate(() => location.hash), anchor);
+    assert.equal(await digest(page), zoomed);
+    assert.equal((await stats()).points, 0);
+
+    // Interruption must use the visible flight camera, even while workers
+    // prepare the next interval in another coordinate system.
+    const zoom = () => Number(new URLSearchParams(location.hash.slice(1)).get('view').split(',')[2]);
+    await page.locator('#home').evaluate(button => button.click());
+    await page.waitForFunction(() => {
+      const z = Number(new URLSearchParams(location.hash.slice(1)).get('view').split(',')[2]);
+      return z < 9 && z > 1;
+    });
+    await page.mouse.wheel(0, -50);
+    await done();
+    const interrupted = await digest(page);
+    await page.reload();
+    await done();
+    assert.equal(await digest(page), interrupted);
+    const deep = await page.evaluate(zoom);
+    await page.locator('#home').evaluate(button => button.click());
+    await done();
+    assert.equal(await page.evaluate(zoom), 1);
+    await page.locator('#home').evaluate(button => button.click());
+    await done();
+    assert.ok(Math.abs(await page.evaluate(zoom) / deep - 1) < 1e-12);
+    assert.equal(await digest(page), interrupted);
     // Schedule new work, then change the camera while those workers are busy.
     await page.evaluate(() => {
       sharedViewer.seek(-.7,.13,32); sharedViewer.seek(-.68,.14,64); sharedViewer.seek(-.738,.135,16);

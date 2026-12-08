@@ -58,7 +58,7 @@ $(STILL_OUTPUT)/sampler.wasm: $(SOURCES) Makefile web/wasm-cc $(WASM_RUNTIME) $(
 	  -sEXPORTED_RUNTIME_METHODS=HEAPF32,HEAPF64,HEAPU8 -o "$(STILL_OUTPUT)/sampler.js"
 
 SPIKE_SOURCES := web/render-bridge.x navigation.x render.x $(SOURCES)
-SPIKE_EXPORTS := _view_seek,_view_frame,_view_move,_view_home,_view_depth,_view_zoom,_view_real,_view_imaginary,_view_slider,_view_at_home,_view_flying,_view_colors,_view_positions,_view_palette,_view_pixels,_view_present,_view_fading,_view_step,_view_preview_ready,_view_points,_view_jobs,_view_take,_view_run,_view_accept
+SPIKE_EXPORTS := _view_seek,_view_frame,_view_move,_view_scroll,_view_home,_view_depth,_view_zoom,_view_real,_view_imaginary,_view_slider,_view_at_home,_view_flying,_view_colors,_view_positions,_view_palette,_view_pixels,_view_present,_view_fading,_view_step,_view_preview_ready,_view_points,_view_jobs,_view_take,_view_run,_view_accept
 .PHONY: spike spike-web check-spike
 spike-web: spike
 	python3 tools/serve.py --port "$(PORT)" --open --page "shared.html?page" "$(STILL_OUTPUT)"
@@ -157,10 +157,10 @@ $(APP)/MacOS/mset: native/main.x $(NATIVE_SOURCES) native/mac.h builds/obj/nativ
 check-native: builds/checks/native-render
 	"$<" builds/checks/native.rgba builds/checks/native-filtered.rgba builds/checks/home.rgba
 
-builds/checks/native-render: tests/native-render.x native/workers.x $(RENDER_SOURCES) builds/obj/native/mac.o Makefile
+builds/checks/native-render: tests/native-render.x native/workers.x navigation.x $(RENDER_SOURCES) builds/obj/native/mac.o Makefile
 	mkdir -p "$(@D)"
 	"$(X2C)" build $(NATIVE_FLAGS) --build-dir builds/obj/native/check --output "$@" \
-	  tests/native-render.x native/workers.x $(RENDER_SOURCES) builds/obj/native/mac.o -framework JavaScriptCore
+	  tests/native-render.x native/workers.x navigation.x $(RENDER_SOURCES) builds/obj/native/mac.o -framework JavaScriptCore
 
 
 .PHONY: check dist

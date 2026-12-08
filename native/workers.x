@@ -21,7 +21,7 @@ void NativeWorkers.poll(NativeWorkers &workers, Raster &r, const MapSettings &s,
       workers.active--;
       r.receive(slot->batch, s, ramp);
     }
-    if ((!moving || r.limit == PREVIEW_LIMIT) && r.take(slot->batch)) {
+    if ((r.flight.id || !moving || r.limit == PREVIEW_LIMIT) && r.take(slot->batch)) {
       slot->group = mset_submit(_compute, &slot->batch);
       workers.active++;
     }

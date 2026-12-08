@@ -13,11 +13,14 @@ void view_seek(double real, double imaginary, double zoom) {
 }
 int view_frame(int w, int h, double now) {
   if (!nav.zoom) nav = home_navigation();
-  nav.advance(now);
-  return raster.set_view(nav.camera(w, h), settings, ramp);
+  return nav.frame(raster, w, h, now, settings, ramp);
 }
 void view_move(double x, double y, double to_x, double to_y, double factor) {
-  nav.move(raster.camera, x, y, to_x, to_y, factor);
+  Camera c = nav.camera(raster.camera.width, raster.camera.height);
+  nav.move(c, x, y, to_x, to_y, factor);
+}
+void view_scroll(double x, double y, double octaves) {
+  nav.scroll(raster.camera.width, raster.camera.height, x, y, octaves);
 }
 void view_home(double now) { nav.fly(now); }
 void view_depth(double value) { nav.depth(value, nav.max_zoom(raster.camera.width, raster.camera.height)); }

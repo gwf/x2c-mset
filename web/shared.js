@@ -25,10 +25,11 @@ function publish() {
   paintFrame = requestAnimationFrame(() => {
     paintFrame = 0;
     if (core._view_flying()) update();
-    core._view_present(performance.now() / 1000, fade);
-    const at = Number(core._view_pixels());
-    const bytes = new Uint8ClampedArray(core.HEAPU8.buffer, at, canvas.width * canvas.height * 4);
-    ctx.putImageData(new ImageData(bytes, canvas.width, canvas.height), 0, 0);
+    if (core._view_present(performance.now() / 1000, fade)) {
+      const at = Number(core._view_pixels());
+      const bytes = new Uint8ClampedArray(core.HEAPU8.buffer, at, canvas.width * canvas.height * 4);
+      ctx.putImageData(new ImageData(bytes, canvas.width, canvas.height), 0, 0);
+    }
     if (core._view_preview_ready() && !performance.getEntriesByName('shared-preview').length)
       performance.mark('shared-preview');
     if (core._view_fading()) publish();
@@ -135,7 +136,7 @@ canvas.onwheel = event => {
   event.preventDefault();
   const p = at(event);
   const units = event.deltaMode === 1 ? 1/3 : event.deltaMode === 2 ? 80 : .01;
-  core._view_move(p.x, p.y, p.x, p.y, 1.2 ** Math.max(-240, Math.min(240, -event.deltaY * units)));
+  core._view_scroll(p.x, p.y, Math.log2(1.2) * Math.max(-240, Math.min(240, -event.deltaY * units)));
   update();
 };
 home.onclick = () => { core._view_home(performance.now() / 1000); update(); };

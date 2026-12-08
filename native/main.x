@@ -53,8 +53,10 @@ static bool _draw_frame(Explorer &e) {
   int w = lround(size.x * e.density), h = lround(size.y * e.density);
   if (w < 1 || h < 1) return true;
 
-  e.nav.advance(now);
-  if (!_update_camera(e, w, h)) return false;
+  if (!e.nav.frame(e.raster, w, h, now, *mandelbrot_footer_state(), e.ramp)) {
+    fprintf(stderr, "Could not allocate the view.\n");
+    return false;
+  }
   _sample_frame(e, now);
   if (e.raster.present(now, .5) && !_upload_texture(e)) return false;
 
@@ -64,17 +66,6 @@ static bool _draw_frame(Explorer &e) {
   if (events && !_handle_controls(e, events, now, max_zoom)) return false;
   if (e.raster.fading || e.workers.active || e.raster.step || e.nav.flight_to || events || (e.reveal > 0 && e.reveal < 1))
     cui_request_redraw(e.ui);
-  return true;
-}
-
-static bool _update_camera(Explorer &e, int w, int h) {
-  Camera next = e.nav.camera(w, h);
-  if (!e.raster.camera.same_view(next)) {
-    if (!e.raster.set_view(next, *mandelbrot_footer_state(), e.ramp)) {
-      fprintf(stderr, "Could not allocate the view.\n");
-      return false;
-    }
-  }
   return true;
 }
 
@@ -148,8 +139,8 @@ static bool _over_controls(Explorer &e) {
 }
 
 static void _zoom_at(Explorer &e, double factor) {
-  Camera c = e.raster.camera;
-  if (!c.width) return;
+  if (!e.raster.camera.width) return;
+  Camera c = e.nav.camera(e.raster.camera.width, e.raster.camera.height);
   double x = e.pointer.x * e.density, y = e.pointer.y * e.density;
   e.nav.move(c, x, y, x, y, factor);
   e.last_input = Time.monotonic().total_seconds();
@@ -171,7 +162,8 @@ static bool _viewer_input(Ui ui, const cui_input_event *ev, void *user) {
   case CUI_INPUT_MOUSE_MOVE: {
     e.keyboard_controls = false;
     if (e.dragging) {
-      e.nav.move(e.raster.camera, e.pointer.x * e.density, e.pointer.y * e.density,
+      Camera c = e.nav.camera(e.raster.camera.width, e.raster.camera.height);
+      e.nav.move(c, e.pointer.x * e.density, e.pointer.y * e.density,
                  ev->position.x * e.density, ev->position.y * e.density, 1);
       e.last_input = Time.monotonic().total_seconds();
     }
@@ -198,7 +190,9 @@ static bool _viewer_input(Ui ui, const cui_input_event *ev, void *user) {
     break;
   case CUI_INPUT_SCROLL:
     if (e.inside && e.raster.camera.width && !_over_controls(*e)) {
-      _zoom_at(*e, exp2(fmax(-4, fmin(4, ev->delta.y * .25))));
+      e.nav.scroll(e.raster.camera.width, e.raster.camera.height, e.pointer.x * e.density,
+                   e.pointer.y * e.density, fmax(-4, fmin(4, ev->delta.y * .25)));
+      e.last_input = Time.monotonic().total_seconds();
       return true;
     }
     break;

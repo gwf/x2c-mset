@@ -1,6 +1,7 @@
 // Check native scheduling against a single pass of the shared numerical kernel.
 #include "../native/palette.x"
 #include "../native/workers.x"
+#include "../navigation.x"
 #include <stdio.h>
 #include <unistd.h>
 
@@ -67,6 +68,58 @@ static void _check_workers(const MapSettings &s, const ColorRamp &ramp) {
   _settle(r, s, ramp);
 }
 
+static void _check_transitions(const MapSettings &s, const ColorRamp &ramp) {
+  Raster r = {0};
+  defer r.close();
+  Navigation nav = home_navigation();
+  nav.seek(-.738, .135, 16);
+  const int w = 320, h = 240;
+  _require(nav.frame(r, w, h, 0, s, ramp), "could not start transition fixture");
+  _settle(r, s, ramp);
+  Camera origin = r.camera;
+  size_t bytes = (size_t)w * h * sizeof(cui_color);
+  cui_color *direct = malloc(bytes);
+  _require(direct != NULL, "could not allocate projection fixture");
+  defer free(direct);
+  for (int i = 1; i <= 8; i++) {
+    nav.seek(-.738, .135, 16 * pow(1.2, i * .4));
+    _require(nav.frame(r, w, h, i, s, ramp), "could not project zoom");
+  }
+  Camera target = r.camera;
+  memcpy(direct, r.pixels, bytes);
+  _require(r.set_view(origin, s, ramp) && r.set_view(target, s, ramp), "could not replay zoom");
+  _require(memcmp(direct, r.pixels, bytes) == 0, "wheel steps resampled previous projections");
+  while (r.step >= 4) r.batch(s, ramp);
+  for (int y = 1; y < h; y += 2) for (int x = 1; x < w; x += 2) {
+    int i = y * w + x;
+    _require(memcmp(direct + i, r.pixels + i, sizeof(cui_color)) == 0, "coarse grid erased finer detail");
+  }
+  _settle(r, s, ramp);
+  nav.fly(10);
+  _require(nav.frame(r, w, h, 10, s, ramp), "could not prepare flight");
+  double start_zoom = nav.zoom;
+  _require(nav.frame(r, w, h, 11, s, ramp) && nav.zoom == start_zoom, "flight moved before preview");
+  RenderBatch stale;
+  _require(r.take(stale), "flight did not schedule preview");
+  nav.seek(-.73, .14, 12);
+  _require(nav.frame(r, w, h, 12, s, ramp), "could not interrupt flight");
+  nav.fly(13);
+  _require(nav.frame(r, w, h, 13, s, ramp), "could not restart flight");
+  stale.run();
+  r.receive(stale, s, ramp);
+  _require(r.flight.received == 0, "cancelled flight supplied data to a new flight");
+  NativeWorkers workers = {0};
+  defer workers.close();
+  bool moved = false;
+  for (int frame = 1; frame < 400 && nav.flight_to; frame++) {
+    workers.frame(r, s, ramp, false, .003);
+    _require(nav.frame(r, w, h, 13 + frame / 60., s, ramp), "flight frame failed");
+    moved |= nav.zoom > 1 && nav.zoom < 12;
+  }
+  _require(moved && !nav.flight_to && nav.zoom == 1, "flight never reached home");
+  _settle(r, s, ramp);
+}
+
 int main(int argc, char **argv) {
   _require(argc >= 2 && argc <= 4, "expected paths for the render and optionally its filtered and home views");
   Raster r = {0};
@@ -76,6 +129,7 @@ int main(int argc, char **argv) {
   ColorRamp ramp = {0};
   _require(ramp.generate(s), "could not generate palette");
   _check_workers(s, ramp);
+  _check_transitions(s, ramp);
   double scale = home_scale(320, 240) / 16;
   Camera c = centered_camera(320, 240, -.738, .135, scale);
   _require(r.set_view(c, s, ramp), "could not set camera");

@@ -66,9 +66,10 @@ static void _color_samples(cui_color *pixels, const float *samples, int count,
 }
 
 // Jobs contain values only. A worker never sees a pointer into the owner's raster.
+enum { VIEW_JOB, MARGIN_JOB, FLIGHT_JOB };
 typedef struct RenderJob {
   unsigned generation;
-  bool margin;
+  int kind;
   int x, y, step, limit, count;
   double left, top, scale;
   unsigned short indices[BATCH];
@@ -77,7 +78,7 @@ typedef struct RenderJob {
 } RenderJob;
 
 void RenderJob.run(RenderJob &j) {
-  if (j.margin) {
+  if (j.kind != VIEW_JOB) {
     mandelbrot_strided_region(j.samples, j.left, j.top, j.scale, j.step, j.count, 1, j.limit);
   } else if (j.step == PREVIEW_STEP) {
     for (int i = 0; i < j.count; i++) {
@@ -132,7 +133,7 @@ bool Backdrop.next(Backdrop &b, const Camera &view, unsigned generation, RenderJ
   if (!b.samples || !b.colors || b.cursor == b.cols * b.rows) return false;
   int x = b.cursor % b.cols, y = b.cursor / b.cols;
   int count = b.cols - x < BATCH ? b.cols - x : BATCH;
-  job = (RenderJob){.generation = generation, .margin = true, .x = x, .y = y,
+  job = (RenderJob){.generation = generation, .kind = MARGIN_JOB, .x = x, .y = y,
                     .step = MARGIN_STEP, .limit = PREVIEW_LIMIT, .count = count,
                     .left = b.left + x * MARGIN_STEP + view.offset_x,
                     .top = b.top + y * MARGIN_STEP + view.offset_y, .scale = view.scale};
@@ -166,19 +167,98 @@ static bool _backdrop_pixel(const Backdrop &b, const Camera &view, int x, int y,
   return true;
 }
 
-typedef struct SavedView { Camera camera; float *samples; } SavedView;
+// A sampled image stays in its original coordinate system throughout a gesture.
+typedef struct SampleImage {
+  Camera camera;
+  int step;
+  float *samples;
+  cui_color *colors;
+} SampleImage;
+
+void SampleImage.close(SampleImage &image) {
+  free(image.samples);
+  free(image.colors);
+  image = (SampleImage){0};
+}
+
+void SampleImage.recolor(SampleImage &image, const MapSettings &s, const ColorRamp &ramp) {
+  if (!image.samples) return;
+  int cols = (image.camera.width + image.step - 1) / image.step;
+  int rows = (image.camera.height + image.step - 1) / image.step;
+  for (int i = 0; i < cols * rows;) {
+    int start = i;
+    while (i < cols * rows && !isnan(image.samples[i])) i++;
+    if (i > start) _color_samples(image.colors + start, image.samples + start, i - start, s, ramp);
+    if (i < cols * rows) image.colors[i++] = (cui_color){0};
+  }
+}
+// A flight displays one sampled image while the same worker pool prepares the
+// wider end of the following octave. The moving camera never cancels these jobs.
+typedef struct FlightFrames {
+  SampleImage current, next;
+  unsigned id, generation;
+  int scheduled, received;
+} FlightFrames;
+
+void FlightFrames.close(FlightFrames &f) {
+  f.current.close();
+  f.next.close();
+  f = (FlightFrames){.generation = f.generation + 1};
+}
+
+bool FlightFrames.prepare(FlightFrames &f, Camera wide) {
+  enum { STEP = 2 };
+  // Leave a cell around the crop for interpolation and camera-grid rounding.
+  wide.left -= STEP; wide.top -= STEP;
+  wide.width += 2 * STEP; wide.height += 2 * STEP;
+  if (f.next.camera.same_view(wide)) return true;
+  f.next.close();
+  f.next.camera = wide;
+  f.next.step = STEP;
+  size_t n = (size_t)((wide.width + STEP - 1) / STEP) * ((wide.height + STEP - 1) / STEP);
+  f.next.samples = malloc(n * sizeof(float));
+  f.next.colors = malloc(n * sizeof(cui_color));
+  f.scheduled = f.received = 0;
+  f.generation++;
+  return f.next.samples && f.next.colors;
+}
+
+bool FlightFrames.take(FlightFrames &f, RenderJob &job) {
+  SampleImage *image = &f.next;
+  if (!image->samples) return false;
+  int step = image->step;
+  Camera c = image->camera;
+  int cols = (c.width + step - 1) / step, rows = (c.height + step - 1) / step;
+  if (f.scheduled >= cols * rows) return false;
+  int x = f.scheduled % cols, y = f.scheduled / cols;
+  int n = cols - x < BATCH ? cols - x : BATCH;
+  job = (RenderJob){.kind = FLIGHT_JOB, .generation = f.generation, .x = f.scheduled,
+                    .step = step, .limit = DETAIL_LIMIT, .count = n, .scale = c.scale,
+                    .left = c.left + x * step + c.offset_x, .top = c.top + y * step + c.offset_y};
+  f.scheduled += n;
+  return true;
+}
+
+bool FlightFrames.ready(const FlightFrames &f) {
+  if (!f.next.samples) return false;
+  Camera c = f.next.camera;
+  int step = f.next.step;
+  return f.received == ((c.width + step - 1) / step) * ((c.height + step - 1) / step);
+}
+
 typedef struct Tile { int x, y, contrast; } Tile;
 typedef struct Raster {
   Camera camera;
   Backdrop backdrop;
+  FlightFrames flight;
   float *samples;
-  unsigned char *exact;
+  unsigned char *exact, *spacing;
   cui_color *pixels, *display;
   double last_frame, last_change;
   bool dirty, fading, visible;
   MandelbrotOrbit *coarse;
   Tile *tiles;
-  SavedView history[3];
+  SampleImage history[3], preview;
   int tile_count, tile, cursor, outstanding, step, limit;
   unsigned generation;
   size_t points;
@@ -186,20 +266,99 @@ typedef struct Raster {
 
 void Raster.close(Raster &r) {
   r.backdrop.close();
+  r.flight.close();
   free(r.samples);
   free(r.exact);
+  free(r.spacing);
   free(r.pixels);
   free(r.display);
   free(r.coarse);
   free(r.tiles);
-  for (int i = 0; i < 3; i++) free(r.history[i].samples);
+  for (int i = 0; i < 3; i++) r.history[i].close();
+  r.preview.close();
   r = (Raster){0};
+}
+
+// Read four neighboring sample centers. Only the original grid may seed an
+// exact value. Every other projection is replaceable by finer sampling.
+static void _project(const Camera &c, cui_color *pixels, const SampleImage &image, Raster *target) {
+  if (!image.colors) return;
+  Camera src = image.camera;
+  int step = image.step, cols = (src.width + step - 1) / step, rows = (src.height + step - 1) / step;
+  double ratio = c.scale / src.scale;
+  bool aligned = c.scale == src.scale && c.offset_x == src.offset_x && c.offset_y == src.offset_y;
+  double x0 = aligned ? c.left - src.left : fma(c.left, ratio, -src.left) + c.offset_x * ratio - src.offset_x;
+  double y0 = aligned ? c.top - src.top : fma(c.top, ratio, -src.top) + c.offset_y * ratio - src.offset_y;
+  if (!(ratio > 0) || !isfinite(ratio) || !isfinite(x0) || !isfinite(y0)) return;
+  int left = (int)fmax(0, fmin(c.width, ceil((-.5 - x0) / ratio)));
+  int right = (int)fmax(0, fmin(c.width, ceil((src.width - .5 - x0) / ratio)));
+  int top = (int)fmax(0, fmin(c.height, ceil((-.5 - y0) / ratio)));
+  int bottom = (int)fmax(0, fmin(c.height, ceil((src.height - .5 - y0) / ratio)));
+  if (right <= left || bottom <= top) return;
+  int spacing = (int)fmin(254, fmax(1, step / ratio));
+  // Every row uses the same horizontal interpolation weights.
+  typedef struct Column { int lo, hi, weight; } Column;
+  Column *columns = malloc((size_t)(right - left) * sizeof *columns);
+  if (!columns) return;
+  defer free(columns);
+  for (int x = left; x < right; x++) {
+    double col = fmin(cols - 1, fmax(0, (x0 + x * ratio) / step));
+    int lo = (int)col;
+    columns[x - left] = (Column){lo, lo + (lo + 1 < cols), (int)((col - lo) * 256 + .5)};
+  }
+  for (int y = top; y < bottom; y++) {
+    double row = fmin(rows - 1, fmax(0, (y0 + y * ratio) / step));
+    int iy = (int)row, fy = (int)((row - iy) * 256 + .5);
+    const cui_color *above = image.colors + iy * cols;
+    const cui_color *below = above + (iy + 1 < rows ? cols : 0);
+    for (int x = left; x < right; x++) {
+      size_t i = (size_t)y * c.width + x;
+      if (target && (target->exact[i] || target->spacing[i] < spacing)) continue;
+      Column at = columns[x - left];
+      cui_color a = above[at.lo], b = above[at.hi], d = below[at.lo], e = below[at.hi];
+      if (!a.a || !b.a || !d.a || !e.a) continue;
+      pixels[i] = _blend(_blend(a, b, at.weight, 256), _blend(d, e, at.weight, 256), fy, 256);
+      if (!target) continue;
+      target->spacing[i] = spacing;
+      if (aligned && step == 1) {
+        target->samples[i] = image.samples[iy * cols + at.lo];
+        target->exact[i] = 1;
+      }
+    }
+  }
+}
+
+void Raster.paint_flight(Raster &r, const Camera &view) {
+  _project(view, r.display, r.flight.current, NULL);
+  // Retain finer samples at takeoff and when a previous destination comes into view.
+  double spacing = r.flight.current.camera.scale * r.flight.current.step;
+  for (int i = 2; i >= 0; i--)
+    if (r.history[i].camera.scale < spacing) _project(view, r.display, r.history[i], NULL);
+  if (!r.step && r.camera.scale < spacing) {
+    SampleImage origin = {r.camera, 1, r.samples, r.pixels};
+    _project(view, r.display, origin, NULL);
+  }
+  r.dirty = true;
+}
+
+static void _paint_sources(Raster &r) {
+  for (int i = 2; i >= 0; i--) _project(r.camera, r.pixels, r.history[i], &r);
+  _project(r.camera, r.pixels, r.preview, &r);
 }
 
 void Raster.recolor(Raster &r, const MapSettings &s, const ColorRamp &ramp) {
   r.dirty = true;
   r.backdrop.recolor(s, ramp);
-  if (r.samples) _color_samples(r.pixels, r.samples, r.camera.width * r.camera.height, s, ramp);
+  for (int i = 0; i < 3; i++) r.history[i].recolor(s, ramp);
+  r.preview.recolor(s, ramp);
+  r.flight.current.recolor(s, ramp);
+  if (!r.samples) return;
+  int count = r.camera.width * r.camera.height;
+  _color_samples(r.pixels, r.samples, count, s, ramp);
+  if (r.step) {
+    memset(r.spacing, 255, count);
+    _paint_sources(r);
+  }
 }
 
 // Keep up to three completed sample planes, newest first. The active frame is separate.
@@ -207,16 +366,17 @@ static void _remember(Raster &r) {
   if (r.step || !r.samples) return;
   size_t budget = 64 * 1024 * 1024;
   int slot = 0;
-  SavedView views[4] = {{r.camera, r.samples}, r.history[0], r.history[1], r.history[2]};
+  SampleImage views[4] = {{r.camera, 1, r.samples, r.pixels}, r.history[0], r.history[1], r.history[2]};
   r.samples = NULL;
+  r.pixels = NULL;
   for (int i = 0; i < 4; i++) {
-    size_t bytes = (size_t)views[i].camera.width * views[i].camera.height * sizeof(float);
+    size_t bytes = (size_t)views[i].camera.width * views[i].camera.height * (sizeof(float) + sizeof(cui_color));
     if (views[i].samples && slot < 3 && bytes <= budget) {
       r.history[slot++] = views[i];
       budget -= bytes;
-    } else free(views[i].samples);
+    } else views[i].close();
   }
-  while (slot < 3) r.history[slot++] = (SavedView){0};
+  while (slot < 3) r.history[slot++] = (SampleImage){0};
 }
 
 bool Raster.set_view(Raster &r, Camera view, const MapSettings &s, const ColorRamp &ramp) {
@@ -229,16 +389,17 @@ bool Raster.set_view(Raster &r, Camera view, const MapSettings &s, const ColorRa
   int tw = (w + TILE_WIDTH - 1) / TILE_WIDTH, th = (h + TILE_HEIGHT - 1) / TILE_HEIGHT;
   Raster next = {.camera = view, .step = PREVIEW_STEP, .limit = PREVIEW_LIMIT,
                  .tile_count = tw * th, .generation = r.generation + 1};
-  SavedView *hit = NULL;
+  SampleImage *hit = NULL;
   for (int i = 0; i < 3; i++)
     if (r.history[i].samples && r.history[i].camera.same_view(view)) hit = &r.history[i];
-  next.pixels = malloc(count * sizeof *next.pixels);
+  if (!hit) next.pixels = malloc(count * sizeof *next.pixels);
   next.display = malloc(count * sizeof *next.display);
   if (!hit) next.samples = malloc(count * sizeof *next.samples);
   next.exact = calloc(count, 1);
+  next.spacing = malloc(count);
   next.coarse = calloc((size_t)cols * rows, sizeof *next.coarse);
   next.tiles = calloc(next.tile_count, sizeof *next.tiles);
-  if (!next.pixels || !next.display || (!hit && !next.samples) || !next.exact || !next.coarse || !next.tiles) {
+  if (!next.spacing || !next.display || (!hit && (!next.samples || !next.pixels)) || !next.exact || !next.coarse || !next.tiles) {
     next.close();
     return false;
   }
@@ -246,32 +407,28 @@ bool Raster.set_view(Raster &r, Camera view, const MapSettings &s, const ColorRa
     next.tiles[i] = (Tile){i % tw * TILE_WIDTH, i / tw * TILE_HEIGHT, 0};
   if (hit) {
     next.samples = hit->samples;
-    *hit = (SavedView){0};
+    next.pixels = hit->colors;
+    *hit = (SampleImage){0};
     memset(next.exact, 1, count);
     next.step = 0;
-    next.recolor(s, ramp);
     memcpy(next.display, next.pixels, count * sizeof *next.display);
   }
   bool aligned = old.scale == view.scale && old.offset_x == view.offset_x && old.offset_y == view.offset_y;
+  memset(next.spacing, 255, count);
   for (int y = 0; next.step && y < h; y++) {
-    double sy = aligned ? view.top - old.top + y
-                : old.scale ? ((view.top + y + view.offset_y) * view.scale) / old.scale - old.top : -1;
+    double sy = view.top - old.top + y;
     for (int x = 0; x < w; x++) {
       size_t i = (size_t)y * w + x;
-      double sx = aligned ? view.left - old.left + x
-                  : old.scale ? ((view.left + x + view.offset_x) * view.scale) / old.scale - old.left : -1;
-      if (sx >= 0 && sx < old.width && sy >= 0 && sy < old.height) {
+      double sx = view.left - old.left + x;
+      if (aligned && sx >= 0 && sx < old.width && sy >= 0 && sy < old.height) {
         size_t j = (size_t)(int)sy * old.width + (int)sx;
         next.samples[i] = r.samples[j];
         next.pixels[i] = r.pixels[j];
-        next.display[i] = r.display[j];
-        next.exact[i] = aligned && r.exact[j];
-      } else {
-        if (!_backdrop_pixel(r.backdrop, view, x, y, next.samples + i, next.pixels + i)) {
-          next.samples[i] = -1;
-          next.pixels[i] = CUI_RGB(0);
-        }
-        next.display[i] = next.pixels[i];
+        next.exact[i] = r.exact[j];
+        next.spacing[i] = r.spacing[j];
+      } else if (!_backdrop_pixel(r.backdrop, view, x, y, next.samples + i, next.pixels + i)) {
+        next.samples[i] = -1;
+        next.pixels[i] = CUI_RGB(0);
       }
     }
   }
@@ -280,9 +437,16 @@ bool Raster.set_view(Raster &r, Camera view, const MapSettings &s, const ColorRa
   next.dirty = true;
   next.backdrop = r.backdrop;
   r.backdrop = (Backdrop){0};
+  next.flight.generation = r.flight.generation;
+  next.preview = r.preview;
+  r.preview = (SampleImage){0};
   _remember(r);
   memcpy(next.history, r.history, sizeof r.history);
   memset(r.history, 0, sizeof r.history);
+  if (next.step) {
+    _paint_sources(next);
+    memcpy(next.display, next.pixels, count * sizeof *next.display);
+  }
   r.close();
   r = next;
   return true;
@@ -306,27 +470,35 @@ static void _rank_tiles(Raster &r) {
   qsort(r.tiles, r.tile_count, sizeof *r.tiles, _compare_tiles);
 }
 
-// Interpolate between grid colors once per completed coarse pass. Projected
-// and interpolated pixels stay provisional. Only sampled centers become exact.
-static void _smooth(Raster &r) {
-  int w = r.camera.width, h = r.camera.height, step = r.step;
-  for (int y = 0; y < h; y++) {
-    int y0 = y - y % step, y1 = y0 + step < h ? y0 + step : y0;
-    for (int x0 = 0; x0 < w; x0 += step) {
-      int x1 = x0 + step < w ? x0 + step : x0;
-      cui_color a = _blend(r.pixels[y0 * w + x0], r.pixels[y1 * w + x0], y - y0, step);
-      cui_color b = _blend(r.pixels[y0 * w + x1], r.pixels[y1 * w + x1], y - y0, step);
-      for (int dx = 0; dx < step && x0 + dx < w; dx++) {
-        size_t i = (size_t)y * w + x0 + dx;
-        if (!r.exact[i]) r.pixels[i] = _blend(a, b, dx, step);
-      }
-    }
+// Publish a coarse grid only once its neighbors have arrived. Retain the
+// independent grid so the next camera need not rescale a rescaled frame.
+static void _publish_level(Raster &r) {
+  int step = r.step, w = r.camera.width, h = r.camera.height;
+  int cols = (w + step - 1) / step, rows = (h + step - 1) / step;
+  size_t count = (size_t)cols * rows;
+  SampleImage level = {.camera = r.camera, .step = step};
+  level.samples = malloc(count * sizeof *level.samples);
+  level.colors = malloc(count * sizeof *level.colors);
+  if (!level.samples || !level.colors) { level.close(); return; }
+  for (int y = 0; y < rows; y++) for (int x = 0; x < cols; x++) {
+    size_t i = (size_t)y * cols + x, at = (size_t)y * step * w + x * step;
+    bool known = r.exact[at] || (r.limit == PREVIEW_LIMIT && r.coarse[i].at < 0);
+    level.samples[i] = known ? r.samples[at] : NAN;
+    level.colors[i] = known ? r.pixels[at] : (cui_color){0};
   }
+  _project(r.camera, r.pixels, level, &r);
+  r.preview.close();
+  r.preview = level;
 }
 
 // The displayed colors can lag the newest samples. Reproject the display
 // during navigation, but never read it when deciding which samples are exact.
 bool Raster.present(Raster &r, double now, double duration) {
+  if (r.flight.id) {
+    bool changed = r.dirty;
+    r.dirty = false;
+    return changed;
+  }
   if (!r.dirty && !r.fading) return false;
   if (r.dirty) r.last_change = now;
   size_t count = (size_t)r.camera.width * r.camera.height;
@@ -346,7 +518,7 @@ bool Raster.present(Raster &r, double now, double duration) {
 
 static void _advance(Raster &r) {
   if (r.tile < r.tile_count || r.outstanding) return;
-  if (r.step > 1) { _smooth(r); r.dirty = true; }
+  if (r.step > 1) { _publish_level(r); r.dirty = true; }
   if (r.limit == PREVIEW_LIMIT) r.limit = DETAIL_LIMIT;
   else r.step /= 2;
   r.tile = r.cursor = 0;
@@ -354,6 +526,7 @@ static void _advance(Raster &r) {
 }
 
 bool Raster.next(Raster &r, RenderJob &j) {
+  if (r.flight.id) return r.flight.take(j);
   while (r.step) {
     if (r.tile == r.tile_count) {
       if (r.outstanding) return false;
@@ -361,7 +534,7 @@ bool Raster.next(Raster &r, RenderJob &j) {
       continue;
     }
     Tile t = r.tiles[r.tile];
-    j.margin = false;
+    j.kind = VIEW_JOB;
     j.generation = r.generation;
     j.x = t.x; j.y = t.y; j.step = r.step; j.limit = r.limit; j.count = 0;
     j.left = r.camera.left + t.x + r.camera.offset_x;
@@ -385,8 +558,14 @@ bool Raster.next(Raster &r, RenderJob &j) {
 }
 
 bool Raster.accept(Raster &r, const RenderJob &j, const MapSettings &s, const ColorRamp &ramp) {
+  if (j.kind == FLIGHT_JOB) {
+    if (!r.flight.id || j.generation != r.flight.generation) return false;
+    memcpy(r.flight.next.samples + j.x, j.samples, j.count * sizeof(float));
+    r.flight.received += j.count;
+    return true;
+  }
   if (j.generation != r.generation) return false;
-  if (j.margin) {
+  if (j.kind == MARGIN_JOB) {
     int start = j.y * r.backdrop.cols + j.x;
     r.backdrop.received += j.count;
     memcpy(r.backdrop.samples + start, j.samples, j.count * sizeof(float));
@@ -403,14 +582,9 @@ bool Raster.accept(Raster &r, const RenderJob &j, const MapSettings &s, const Co
       r.coarse[y / PREVIEW_STEP * pitch + x / PREVIEW_STEP] = j.orbits[i];
       if (j.limit == PREVIEW_LIMIT && j.orbits[i].at > 0) continue;
     }
-    for (int dy = 0; dy < j.step && y + dy < r.camera.height; dy++) {
-      size_t row = (size_t)(y + dy) * r.camera.width + x;
-      for (int dx = 0; dx < j.step && x + dx < r.camera.width; dx++) {
-        if (r.exact[row + dx]) continue;
-        r.samples[row + dx] = j.samples[i];
-        r.pixels[row + dx] = colors[i];
-      }
-    }
+    size_t at = (size_t)y * r.camera.width + x;
+    r.samples[at] = j.samples[i];
+    r.pixels[at] = colors[i];
     if (j.limit == DETAIL_LIMIT) r.exact[(size_t)y * r.camera.width + x] = 1;
   }
   r.outstanding--;

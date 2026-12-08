@@ -1,6 +1,6 @@
 # One x2c viewer, two hosts
 
-The spike supports moving the viewer into x2c. Native and Wasm use the same camera, progressive renderer, palette application, display fade, and cache. The native app still opens an x2cui window. The browser still runs orbit calculations in parallel Web Workers. I would keep this branch experimental until wheel reversal and Home flights match the original interaction.
+The spike supports moving the viewer into x2c. Native and Wasm use the same camera, progressive renderer, palette application, display fade, and cache. The native app still opens an x2cui window. The browser still runs orbit calculations in parallel Web Workers. The transition checks below compare moving frames with fully sampled images at the same camera.
 
 ## What became simpler
 
@@ -20,9 +20,9 @@ A noninteger wheel zoom-out produced the same settled pixels as opening its URL 
 
 The margin test let each viewer prepare its backdrop, then withheld new worker replies during an outward wheel step. Both browser renderers supplied color for all 15,900 pixels in the outer 15-pixel strip. The spike without the backdrop had supplied zero. The native test also checked that the projected border stayed provisional before settling against the numerical reference. This fixture measures coverage, not the fidelity of every preview color.
 
-## Timing on this Mac
+## Initial spike timing on this Mac
 
-These are elapsed milliseconds on an Apple M4 Max. Each row compares the same workload within one host.
+These are elapsed milliseconds on an Apple M4 Max. Each row compares the same workload within one host at the initial spike checkpoint, `fbbbaa4`.
 
 | Workload | Checkpoint | Spike |
 | --- | ---: | ---: |
@@ -36,14 +36,25 @@ The native rows are medians of three runs through the actual frame function usin
 
 Native scheduling made a material difference. Polling for results only once per display frame took about 450 ms on the 16× fixture. Giving the adapter a five-millisecond budget to collect and refill work between display refreshes removed most of that wait. Slow jobs can finish on later frames. Texture uploads, interpolation, and the display fade are additional UI work.
 
-## What still differs
+## Transition quality
 
-- The original browser accumulates wheel steps against the start of a gesture. After four off-center wheel steps and four inverse steps, it returned to exactly 16×. The spike returned to 15.999999999999993×. That difference can lose an exact camera-cache hit.
-- The spike prioritizes tiles by contrast. The original scatters individual high-contrast pixels across 16 detail waves. Both reach the numerical reference on a direct open. The order in which detail appears differs.
-- The spike interpolates a coarse margin and blends each new image toward its target. The original retains multiple scales, refines the margin, and preserves fade velocity during reversals. Its Home flight also measures work ahead of the camera. The spike shares the flight trajectory across hosts but omits that forecasting.
-- The browser still copies batches across Wasm heaps and uploads a full image on a paint. Native also uploads a full texture. The tests cover macOS and headless Chrome on this machine. Long interactive sessions, memory pressure, and other browsers remain unverified.
+The initial spike repeatedly magnified its last display using nearest-neighbor sampling. It also painted solid blocks as coarse worker batches arrived. A wheel gesture now projects a sampled grid directly at each new camera and interpolates between neighboring colors. A completed coarse pass can fill missing regions while finer samples already on screen retain their detail. Wheel events at the same pointer share an anchor, so equal forward and reverse steps restore the same grid.
 
-I would keep one owner of the camera, escape samples, and display state. The next comparison should exercise a held wheel reversal and an uninterrupted flight from the supplied deep link. Those interactions will show which extra presentation rules justify their cost before retiring the original browser renderer.
+During Home flights the workers prepare the wider view for each octave while the previous view is on screen. Both hosts use the same two-pixel sample spacing and full iteration limit. The camera uses measured preparation time to pace the flight and waits if an upcoming image is late. A user gesture can interrupt the flight and reuse its prepared detail. The browser and native hosts still use their existing worker pools.
+
+In headless Chrome on this Mac, the starting camera was centred at (−0.5422583224920906, 0.5959923494262303) at 30,315×. Each captured 480×320 frame was compared with a fresh, fully sampled render at its own snapped camera and palette. The figures are mean absolute RGB channel differences on a 0–255 scale. Smaller values indicate closer agreement.
+
+| Workload | Initial spike | Revised spike | Frozen browser at `ba2033a` |
+| --- | ---: | ---: | ---: |
+| Eight inward wheel steps with new worker replies held | 18.2 | 14.6 | 14.5 |
+| Twelve inward wheel steps with workers running | 14.1 | 14.1 | 16.0 |
+| Outward Home flight, mean over five moving frames | 54.9 | 10.6 | 11.7 |
+
+The flight frames were captured as magnification crossed 12,000×, 3,000×, 700×, 150×, and 30×. Actual capture magnifications varied slightly with the animation frames. At 1536×1024, a separate run reached the vicinity of Home in 2.7 seconds on the initial spike, 10.0 seconds on the revision, and 14.7 seconds on the checkpoint browser. The 95th percentile interval between camera changes was 18 ms on the revision. The slowest interval was 360 ms. Those are observations from one flight.
+
+## Remaining differences
+
+The original browser scatters individual high-contrast pixels across 16 waves and refines its offscreen margin. The shared renderer prioritizes tiles and uses a coarse interpolated margin. The order of refinement and the fade during a reversal still differ. Long interactive sessions, memory pressure, and other browsers remain unverified.
 
 ## Run the comparison
 
