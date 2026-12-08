@@ -1,6 +1,6 @@
 # One x2c viewer, two hosts
 
-The spike supports moving the viewer into x2c. Native and Wasm use the same camera, progressive renderer, palette application, display fade, and cache. The native app still opens an x2cui window. The browser still runs orbit calculations in parallel Web Workers. The transition checks below compare moving frames with fully sampled images at the same camera.
+The spike demonstrates a shared x2c renderer. The frozen browser at `ba2033a` remains the reference for interaction quality. Native and Wasm use the same camera, progressive renderer, palette application, display fade, and cache. The native app still opens an x2cui window. The browser still runs orbit calculations in parallel Web Workers. The transition checks below compare moving frames with fully sampled images at the same camera.
 
 ## What became simpler
 
@@ -14,7 +14,7 @@ macOS schedules batches with Grand Central Dispatch and uploads a texture throug
 
 The native test compared each settled escape value with an independent single pass through the orbit kernel. It covered interrupted pans, deep zoom, parallel workers, cached returns, late replies, and an outward projection. Headless Chrome matched the native RGBA fixtures for a filtered palette at 320×240 and the default palette at 321×241.
 
-At 320×240, the spike requested 77,100 foreground samples on first opening a 16× view. An eight-pixel horizontal pan required 1,920 samples, exactly the exposed strip. A scale change required 77,100 samples. Returning to each of the two completed views required zero. These counts include the low-budget foreground preview and exclude background margin work.
+At 320×240, the spike requested 77,100 foreground samples on first opening a 16× view. An eight-pixel horizontal pan required 1,920 samples, exactly the exposed strip. A scale change required 77,100 samples. Returning to each of the two completed views required zero. These counts include the low-budget foreground preview and exclude the samples used for the surrounding area.
 
 A noninteger wheel zoom-out produced the same settled pixels as opening its URL fresh. The frozen browser at `ba2033a` and the checkpoint browser at `054abc5` each produced different pixels on those two paths. All three matched on the directly opened starting fixture.
 
@@ -51,6 +51,29 @@ In headless Chrome on this Mac, the starting camera was centred at (−0.5422583
 | Outward Home flight, mean over five moving frames | 54.9 | 10.6 | 11.7 |
 
 The flight frames were captured as magnification crossed 12,000×, 3,000×, 700×, 150×, and 30×. Actual capture magnifications varied slightly with the animation frames. At 1536×1024, a separate run reached the vicinity of Home in 2.7 seconds on the initial spike, 10.0 seconds on the revision, and 14.7 seconds on the checkpoint browser. The 95th percentile interval between camera changes was 18 ms on the revision. The slowest interval was 360 ms. Those are observations from one flight.
+
+## Pan and zoom with independent workers
+
+At `55d4cac`, the shared renderer started sampling the surrounding area only after the current view settled. A long gesture could outrun the available samples. Native collected worker results for up to five milliseconds before painting and paused detail requests during input. The browser could paint immediately and continued requesting detail. Both displayed individual worker samples before the neighboring samples arrived.
+
+The revision prepares a reusable grid of up to 2,048 surrounding samples before showing an exposed area. Both hosts now accept detail work during gestures and publish a refinement after its sampling pass completes. An integer pan preserves the visible fade across the overlap. When zooming out, the renderer averages the source cells covered by each destination pixel.
+
+A 24-frame pan at 32× moved from (−1.6, 0.8) to (−1.15, 0.8). Another 24-frame gesture zoomed from 32× to 4× at the starting center. We held browser worker replies after the starting view settled. In the upper 640×320 pixels of the 640×400 canvas, the old spike reached 204,800 black pixels during the pan and 188,800 during the zoom. The revision reached zero on both paths. With workers running freely, both spikes kept that exterior region colored on this machine.
+
+For the boundary test, the camera stayed at (−0.5190637251986551, 0.47663772949624233) while magnification decreased from 40.94× to 5.12× in 24 steps. The native offscreen window used the production frame loop. Chrome used its canvas and workers. We compared the upper 640×320 pixels to a settled image at each camera, using the demo palette. Each host ran with its own worker timing.
+
+| Boundary zoom-out | Prior spike | Revision |
+| --- | ---: | ---: |
+| Native mean absolute RGB channel error, 0–255 | 12.32 | 5.38 |
+| Browser mean absolute RGB channel error, 0–255 | 10.12 | 5.27 |
+| Mean absolute RGB channel difference between hosts, 0–255 | 5.53 | 1.94 |
+| Native isolated high-contrast pixels absent in the reference, mean per frame | 352 | 129 |
+
+An isolated pixel differed from each of its four neighbors by at least 50 in at least one RGB channel. This measure captures one visible source of sparkle. The frozen browser had a mean RGB error of 8.71 on the same camera path. These frame comparisons do not measure trackpad responsiveness or certify the appearance of the on-screen macOS window.
+
+The higher quality has a cost. In two 1536×1024 Chrome runs on the same boundary path, median time inside the camera update rose from 12.7 and 13.9 ms to 32.2 and 31.2 ms. Those times exclude the subsequent canvas paint. The revision still needs work to sustain smooth full-resolution gestures.
+
+The regression suite also compares the displayed RGBA buffers for a zoom and two pans with new worker replies held. Both targets produce identical bytes at all three cameras. Separate checks cover incomplete grid publication, a pan during a fade, minification of alternating stripes, and newly exposed exterior pixels.
 
 ## Remaining differences
 

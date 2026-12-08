@@ -50,4 +50,4 @@ int view_take(void) {
   return offsetof(RenderBatch, jobs) + batch.count * sizeof(RenderJob);
 }
 void view_run(void) { batch.run(); }
-void view_accept(void) { raster.receive(batch, settings, ramp); }
+void view_accept(void) { raster.receive(batch); }

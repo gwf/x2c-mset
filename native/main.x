@@ -18,7 +18,7 @@ typedef struct Explorer {
   int texture_width, texture_height;
   bool dragging, inside, keyboard_controls;
   cui_vec2 pointer, down;
-  double last_click, last_input, reveal, density;
+  double last_click, reveal, density;
   Navigation nav;
 } Explorer;
 
@@ -57,7 +57,7 @@ static bool _draw_frame(Explorer &e) {
     fprintf(stderr, "Could not allocate the view.\n");
     return false;
   }
-  _sample_frame(e, now);
+  e.workers.frame(e.raster, .005);
   if (e.raster.present(now, .5) && !_upload_texture(e)) return false;
 
   double max_zoom = e.nav.max_zoom(w, h);
@@ -67,11 +67,6 @@ static bool _draw_frame(Explorer &e) {
   if (e.raster.fading || e.workers.active || e.raster.step || e.nav.flight_to || events || (e.reveal > 0 && e.reveal < 1))
     cui_request_redraw(e.ui);
   return true;
-}
-
-static void _sample_frame(Explorer &e, double now) {
-  bool moving = now - e.last_input < .1;
-  e.workers.frame(e.raster, *mandelbrot_footer_state(), e.ramp, moving, .005);
 }
 
 static bool _upload_texture(Explorer &e) {
@@ -106,10 +101,7 @@ static void _draw_controls(Explorer &e, cui_vec2 size, double max_zoom) {
 static bool _handle_controls(Explorer &e, unsigned events, double now, double max_zoom) {
   if (events & (1u << FULLSCREEN)) mset_fullscreen(e.window);
   if (events & (1u << HOME)) e.nav.fly(now);
-  if (events & (1u << DEPTH)) {
-    e.nav.depth(footer_depth(), max_zoom);
-    e.last_input = now;
-  }
+  if (events & (1u << DEPTH)) e.nav.depth(footer_depth(), max_zoom);
   if (events & (1u << NEXT)) mandelbrot_footer_step(1, arc4random());
   if (events & (1u << PREVIOUS)) mandelbrot_footer_step(-1, 0);
   unsigned palette_events = (1u << NEXT) | (1u << PREVIOUS) | (1u << RAMP) | (1u << RESET_PALETTE);
@@ -143,7 +135,6 @@ static void _zoom_at(Explorer &e, double factor) {
   Camera c = e.nav.camera(e.raster.camera.width, e.raster.camera.height);
   double x = e.pointer.x * e.density, y = e.pointer.y * e.density;
   e.nav.move(c, x, y, x, y, factor);
-  e.last_input = Time.monotonic().total_seconds();
 }
 
 static void _pinch_at(void *user, double x, double y, double factor) {
@@ -165,7 +156,6 @@ static bool _viewer_input(Ui ui, const cui_input_event *ev, void *user) {
       Camera c = e.nav.camera(e.raster.camera.width, e.raster.camera.height);
       e.nav.move(c, e.pointer.x * e.density, e.pointer.y * e.density,
                  ev->position.x * e.density, ev->position.y * e.density, 1);
-      e.last_input = Time.monotonic().total_seconds();
     }
     e.pointer = ev->position;
     e.inside = true;
@@ -192,7 +182,6 @@ static bool _viewer_input(Ui ui, const cui_input_event *ev, void *user) {
     if (e.inside && e.raster.camera.width && !_over_controls(*e)) {
       e.nav.scroll(e.raster.camera.width, e.raster.camera.height, e.pointer.x * e.density,
                    e.pointer.y * e.density, fmax(-4, fmin(4, ev->delta.y * .25)));
-      e.last_input = Time.monotonic().total_seconds();
       return true;
     }
     break;

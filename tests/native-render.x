@@ -11,9 +11,9 @@ static void _require(bool condition, const char *message) {
   exit(1);
 }
 
-static void _settle(Raster &r, const MapSettings &s, const ColorRamp &ramp) {
+static void _settle(Raster &r) {
   while (r.step)
-    r.batch(s, ramp);
+    r.batch();
   Camera c = r.camera;
   int count = c.width * c.height;
   float *expected = malloc(count * sizeof *expected);
@@ -39,33 +39,45 @@ static void _check_workers(const MapSettings &s, const ColorRamp &ramp) {
   for (int i = 0; i < 5; i++) {
     _require(r.set_view(path[i], s, ramp), "could not open worker view");
     while (r.step || workers.active) {
-      workers.poll(r, s, ramp, false);
+      workers.poll(r);
       usleep(100);
     }
-    _settle(r, s, ramp);
+    _settle(r);
     printf("Native requested %zu sample points at path position %d.\n", r.points, i);
     if (i == 1) _require(r.points >= 8 * 240 && r.points < 2048, "pan resampled the overlap");
     if (i >= 3) _require(!r.points, "return to a complete view issued work");
   }
   _require(r.set_view(centered_camera(321, 241, -.5, 0, .02), s, ramp), "resize failed");
-  workers.poll(r, s, ramp, false);
+  workers.poll(r);
   _require(workers.active > 1, "missing parallel work");
   _require(r.set_view(c, s, ramp), "could not cancel resize");
-  while (workers.active) workers.poll(r, s, ramp, false);
+  while (workers.active) workers.poll(r);
   _require(!r.step && !r.points, "late workers replaced the cached view");
-  _settle(r, s, ramp);
+  _settle(r);
   Camera coast = centered_camera(320, 240, -1.8, .05, home_scale(320, 240) / 8);
   _require(r.set_view(coast, s, ramp), "could not open margin fixture");
-  while (r.step || workers.active) workers.poll(r, s, ramp, false);
+  while (r.step || workers.active) workers.poll(r);
   Camera outward = centered_camera(320, 240, (coast.left + 160) * coast.scale,
                                    -(coast.top + 120) * coast.scale, coast.scale * 1.44);
   _require(r.set_view(outward, s, ramp), "could not project the margin");
   for (int y = 0; y < 240; y++) for (int x = 0; x < 320; x++) {
     if (x >= 15 && x < 305 && y >= 15 && y < 225) continue;
     int i = y * 320 + x;
-    _require(r.samples[i] >= 0 && !r.exact[i], "margin was missing or marked exact");
+    _require((r.pixels[i].r || r.pixels[i].g || r.pixels[i].b) && !r.exact[i], "margin was missing or marked exact");
   }
-  _settle(r, s, ramp);
+  _settle(r);
+}
+
+static void _check_minification(void) {
+  Camera src = {.width = 32, .height = 32, .scale = 1};
+  cui_color stripes[32 * 32], result[4 * 4] = {0};
+  for (int i = 0; i < 32 * 32; i++) stripes[i] = i % 2 ? CUI_RGB(0xffffff) : CUI_RGB(0);
+  SampleImage image = {.camera = src, .step = 1, .colors = stripes};
+  Camera dst = {.width = 4, .height = 4, .left = 1, .top = 1, .scale = 4};
+  Raster r = {.display = result, .flight = {.current = image}};
+  r.paint_flight(dst);
+  for (int i = 0; i < 16; i++)
+    _require(result[i].r == 128 && result[i].a == 255, "fine stripes aliased when zooming out");
 }
 
 static void _check_transitions(const MapSettings &s, const ColorRamp &ramp) {
@@ -75,7 +87,16 @@ static void _check_transitions(const MapSettings &s, const ColorRamp &ramp) {
   nav.seek(-.738, .135, 16);
   const int w = 320, h = 240;
   _require(nav.frame(r, w, h, 0, s, ramp), "could not start transition fixture");
-  _settle(r, s, ramp);
+  size_t frame_bytes = (size_t)w * h * sizeof(cui_color);
+  cui_color *initial = malloc(frame_bytes);
+  _require(initial != NULL, "could not allocate first-frame fixture");
+  defer free(initial);
+  memcpy(initial, r.pixels, frame_bytes);
+  r.batch();
+  _require(r.outstanding == 0 && r.tile > 0 && r.tile < r.tile_count, "expected a partial grid");
+  r.present(0, 0);
+  _require(memcmp(initial, r.display, frame_bytes) == 0, "partial grid exposed isolated samples");
+  _settle(r);
   Camera origin = r.camera;
   size_t bytes = (size_t)w * h * sizeof(cui_color);
   cui_color *direct = malloc(bytes);
@@ -89,12 +110,28 @@ static void _check_transitions(const MapSettings &s, const ColorRamp &ramp) {
   memcpy(direct, r.pixels, bytes);
   _require(r.set_view(origin, s, ramp) && r.set_view(target, s, ramp), "could not replay zoom");
   _require(memcmp(direct, r.pixels, bytes) == 0, "wheel steps resampled previous projections");
-  while (r.step >= 4) r.batch(s, ramp);
+  while (r.step >= 4) r.batch();
   for (int y = 1; y < h; y += 2) for (int x = 1; x < w; x += 2) {
     int i = y * w + x;
     _require(memcmp(direct + i, r.pixels + i, sizeof(cui_color)) == 0, "coarse grid erased finer detail");
   }
-  _settle(r, s, ramp);
+  _settle(r);
+  // Begin a second zoom, publish a coarse pass and interrupt its visible fade.
+  r.present(7, 0);
+  Camera fading = r.camera;
+  fading.scale *= .9;
+  _require(r.set_view(fading, s, ramp), "could not start fade fixture");
+  r.present(8, .5);
+  while (r.limit == PREVIEW_LIMIT) r.batch();
+  r.present(8.01, .5);
+  _require(r.fading, "expected a visible fade");
+  memcpy(direct, r.display, bytes);
+  fading.left += 1;
+  _require(r.set_view(fading, s, ramp), "could not pan during fade");
+  for (int y = 0; y < h; y++)
+    _require(!memcmp(r.display + y * w, direct + y * w + 1, (w - 1) * sizeof *direct),
+             "pan jumped to the unfinished fade target");
+  _require(r.set_view(target, s, ramp), "could not restore the flight origin");
   nav.fly(10);
   _require(nav.frame(r, w, h, 10, s, ramp), "could not prepare flight");
   double start_zoom = nav.zoom;
@@ -106,22 +143,39 @@ static void _check_transitions(const MapSettings &s, const ColorRamp &ramp) {
   nav.fly(13);
   _require(nav.frame(r, w, h, 13, s, ramp), "could not restart flight");
   stale.run();
-  r.receive(stale, s, ramp);
+  r.receive(stale);
   _require(r.flight.received == 0, "cancelled flight supplied data to a new flight");
   NativeWorkers workers = {0};
   defer workers.close();
   bool moved = false;
   for (int frame = 1; frame < 400 && nav.flight_to; frame++) {
-    workers.frame(r, s, ramp, false, .003);
+    workers.frame(r, .003);
     _require(nav.frame(r, w, h, 13 + frame / 60., s, ramp), "flight frame failed");
     moved |= nav.zoom > 1 && nav.zoom < 12;
   }
   _require(moved && !nav.flight_to && nav.zoom == 1, "flight never reached home");
-  _settle(r, s, ramp);
+  _settle(r);
+}
+
+// Save the displayed planes along a gesture with all worker replies held.
+static void _write_motion(const char *path, const MapSettings &s, const ColorRamp &ramp) {
+  Raster r = {0};
+  defer r.close();
+  File out = File.open(path, "wb");
+  Navigation nav = home_navigation();
+  double views[][3] = {{-.519, .477, 32}, {-.519, .477, 17}, {-.49, .48, 17}, {-1.6, .8, 8}};
+  for (int i = 0; i < 4; i++) {
+    nav.seek(views[i][0], views[i][1], views[i][2]);
+    _require(nav.frame(r, 320, 240, i, s, ramp), "could not open motion fixture");
+    if (!i) _settle(r);
+    r.present(i, 0);
+    if (i) _require(out.write_all(r.display, 320 * 240 * sizeof *r.display), "could not write motion fixture");
+  }
+  _require(out.close() == 0, "could not close motion fixture");
 }
 
 int main(int argc, char **argv) {
-  _require(argc >= 2 && argc <= 4, "expected paths for the render and optionally its filtered and home views");
+  _require(argc >= 2 && argc <= 5, "expected paths for the render and optional filtered, home and motion fixtures");
   Raster r = {0};
   defer r.close();
   MapSettings s = {.stops = DEFAULT_STOPS, .cycles = DEFAULT_CYCLES, .saturation = 100,
@@ -129,14 +183,15 @@ int main(int argc, char **argv) {
   ColorRamp ramp = {0};
   _require(ramp.generate(s), "could not generate palette");
   _check_workers(s, ramp);
+  _check_minification();
   _check_transitions(s, ramp);
   double scale = home_scale(320, 240) / 16;
   Camera c = centered_camera(320, 240, -.738, .135, scale);
   _require(r.set_view(c, s, ramp), "could not set camera");
   while (r.step > 4)
-    r.batch(s, ramp);
+    r.batch();
   for (int i = 0; i < 20; i++)
-    r.batch(s, ramp);
+    r.batch();
   c.left += 7;
   c.top -= 3;
   _require(r.set_view(c, s, ramp), "could not set camera");
@@ -147,11 +202,11 @@ int main(int argc, char **argv) {
   for (int i = 0; i < c.width * c.height; i++)
     retained += r.exact[i];
   _require(retained > 0 && retained < c.width * c.height, "pan did not retain a partial view");
-  _settle(r, s, ramp);
+  _settle(r);
   // Reopen one fixed camera with a chosen palette for the browser comparison.
   c = centered_camera(320, 240, -.738, .135, scale);
   _require(r.set_view(c, s, ramp), "could not set camera");
-  _settle(r, s, ramp);
+  _settle(r);
   s.seed = 42;
   s.rotation = 90;
   s.stops = 6;
@@ -168,15 +223,16 @@ int main(int argc, char **argv) {
   }
   Camera deep = centered_camera(198, 131, -.552269972639047, .472756529840722, 0x1p-35);
   _require(r.set_view(deep, s, ramp), "could not set deep camera");
-  _settle(r, s, ramp);
-  if (argc == 4) {
+  _settle(r);
+  if (argc >= 4) {
     MapSettings preset = {.seed = DEFAULT_SEED, .rotation = DEFAULT_ROTATION, .stops = DEFAULT_STOPS,
                           .cycles = DEFAULT_CYCLES, .saturation = DEFAULT_SATURATION,
                           .contrast = DEFAULT_CONTRAST, .brightness = DEFAULT_BRIGHTNESS};
     _require(ramp.generate(preset), "could not generate default palette");
     _require(r.set_view(centered_camera(321, 241, -.5, 0, home_scale(321, 241)), preset, ramp), "could not set home camera");
-    _settle(r, preset, ramp);
+    _settle(r);
     _write_rgba(r, argv[3]);
+    if (argc == 5) _write_motion(argv[4], preset, ramp);
   }
   puts("Matched single-pass samples after two interrupted pans and at deep zoom.");
   return 0;

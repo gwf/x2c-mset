@@ -10,8 +10,7 @@ static void _compute(void *input) {
   RenderBatch.run(*batch);
 }
 
-void NativeWorkers.poll(NativeWorkers &workers, Raster &r, const MapSettings &s,
-                        const ColorRamp &ramp, bool moving) {
+void NativeWorkers.poll(NativeWorkers &workers, Raster &r) {
   for (int i = 0; i < 6; i++) {
     NativeSlot *slot = &workers.slots[i];
     if (slot->group) {
@@ -19,9 +18,9 @@ void NativeWorkers.poll(NativeWorkers &workers, Raster &r, const MapSettings &s,
       mset_join(slot->group);
       slot->group = NULL;
       workers.active--;
-      r.receive(slot->batch, s, ramp);
+      r.receive(slot->batch);
     }
-    if ((r.flight.id || !moving || r.limit == PREVIEW_LIMIT) && r.take(slot->batch)) {
+    if (r.take(slot->batch)) {
       slot->group = mset_submit(_compute, &slot->batch);
       workers.active++;
     }
@@ -30,11 +29,10 @@ void NativeWorkers.poll(NativeWorkers &workers, Raster &r, const MapSettings &s,
 
 // Feed quick jobs between display refreshes. A slow orbit can finish on a
 // later frame. The UI waits only for the unused part of its sampling budget.
-void NativeWorkers.frame(NativeWorkers &workers, Raster &r, const MapSettings &s,
-                         const ColorRamp &ramp, bool moving, double budget) {
+void NativeWorkers.frame(NativeWorkers &workers, Raster &r, double budget) {
   double deadline = Time.monotonic().total_seconds() + budget;
   for (;;) {
-    workers.poll(r, s, ramp, moving);
+    workers.poll(r);
     double left = deadline - Time.monotonic().total_seconds();
     if (!workers.active || left <= 0) return;
     for (int i = 0; i < 6; i++) {

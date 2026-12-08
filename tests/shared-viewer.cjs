@@ -157,6 +157,38 @@ async function main() {
           return n;
         });
         assert.equal(colored, 15900, file + ' exposed border');
+        if (file === 'shared') {
+          await margin.goto(root + 'shared.html?page&test&fade=0#view=-0.519,0.477,32');
+          await margin.waitForFunction(() => window.sharedViewer?.stats().completed);
+          await margin.evaluate(() => { window.holdReplies = true; });
+          const native = await fs.readFile('builds/checks/motion.rgba');
+          const views = [[-.519, .477, 17], [-.49, .48, 17], [-1.6, .8, 8]];
+          const bytes = 320 * 240 * 4;
+          assert.equal(native.length, views.length * bytes);
+          for (const [i, view] of views.entries()) {
+            await margin.evaluate(async view => {
+              sharedViewer.seek(...view);
+              await new Promise(requestAnimationFrame);
+            }, view);
+            const expected = createHash('sha256').update(native.subarray(i * bytes, (i + 1) * bytes)).digest('hex');
+            assert.equal(await digest(margin), expected, 'native/Wasm motion frame ' + (i + 1));
+          }
+          // Cross the old margin on a pan and zoom before the next worker reply.
+          const black = await margin.evaluate(async () => {
+            const canvas = document.querySelector('canvas');
+            const ctx = canvas.getContext('2d');
+            let total = 0;
+            for (const pan of [true, false]) for (let i = 0; i <= 12; i++) {
+              sharedViewer.seek(-1.6 + (pan ? .45 * i / 12 : 0), .8, pan ? 32 : 32 / 2 ** (3 * i / 12));
+              await new Promise(requestAnimationFrame);
+              const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+              for (let j = 0; j < pixels.length; j += 4)
+                if (!(pixels[j] | pixels[j + 1] | pixels[j + 2])) total++;
+            }
+            return total;
+          });
+          assert.equal(black, 0, 'black placeholders in the exterior during sustained navigation');
+        }
       } finally { await margin.close(); }
     }
     for (const [label, url] of [
