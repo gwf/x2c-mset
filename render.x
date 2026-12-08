@@ -66,7 +66,7 @@ static void _color_samples(cui_color *pixels, const float *samples, int count,
 }
 
 // Jobs contain values only. A worker never sees a pointer into the owner's raster.
-enum { VIEW_JOB, FLIGHT_JOB };
+enum { VIEW_JOB, FLIGHT_JOB, MARGIN_JOB };
 typedef struct RenderJob {
   unsigned generation;
   int kind;
@@ -133,8 +133,7 @@ void SampleImage.recolor(SampleImage &image, const MapSettings &s, const ColorRa
 }
 // Each backdrop sample stands in for a wide patch. Use nearby sampled
 // colors to estimate that patch, including at the boundary of the grid.
-static void _color_backdrop(SampleImage &image, const MapSettings &s, const ColorRamp &ramp) {
-  image.recolor(s, ramp);
+static void _smooth_backdrop(SampleImage &image) {
   if (!image.colors) return;
   int cols = (image.camera.width + image.step - 1) / image.step;
   int rows = (image.camera.height + image.step - 1) / image.step;
@@ -219,7 +218,8 @@ bool SampleImage.cover(SampleImage &image, const Camera &c, const MapSettings &s
       }
     }
   }
-  _color_backdrop(next, s, ramp);
+  next.recolor(s, ramp);
+  _smooth_backdrop(next);
   image.close();
   image = next;
   return true;
@@ -256,21 +256,23 @@ bool FlightFrames.prepare(FlightFrames &f, Camera wide) {
   return f.next.samples && f.next.colors;
 }
 
-bool FlightFrames.take(FlightFrames &f, RenderJob &job) {
-  SampleImage *image = &f.next;
-  if (!image->samples) return false;
-  int step = image->step;
-  Camera c = image->camera;
-  int cols = (c.width + step - 1) / step, rows = (c.height + step - 1) / step;
-  if (f.scheduled >= cols * rows) return false;
-  int x = f.scheduled % cols, y = f.scheduled / cols;
+// Both flight and margin jobs compute independent rows on a sampled grid.
+static bool _take_row(SampleImage &image, int &cursor, unsigned generation, int kind, RenderJob &job) {
+  if (!image.samples) return false;
+  Camera c = image.camera;
+  int step = image.step, cols = (c.width + step - 1) / step, rows = (c.height + step - 1) / step;
+  if (cursor >= cols * rows) return false;
+  int x = cursor % cols, y = cursor / cols;
   int n = cols - x < BATCH ? cols - x : BATCH;
-  job = (RenderJob){.kind = FLIGHT_JOB, .generation = f.generation, .x = f.scheduled,
+  job = (RenderJob){.kind = kind, .generation = generation, .x = cursor,
                     .step = step, .limit = DETAIL_LIMIT, .count = n, .scale = c.scale,
                     .left = c.left + x * step + c.offset_x, .top = c.top + y * step + c.offset_y};
-  f.scheduled += n;
+  cursor += n;
   return true;
 }
+
+bool FlightFrames.take(FlightFrames &f, RenderJob &job) =>
+  _take_row(f.next, f.scheduled, f.generation, FLIGHT_JOB, job);
 
 bool FlightFrames.ready(const FlightFrames &f) {
   if (!f.next.samples) return false;
@@ -283,7 +285,8 @@ typedef struct Bounds { int x, y, right, bottom; } Bounds;
 typedef struct Tile { int x, y, contrast; } Tile;
 typedef struct Raster {
   Camera camera;
-  SampleImage backdrop;
+  SampleImage backdrop, margin, detail_margin, pending_margin;
+  int margin_cursor, margin_received;
   MapSettings settings;
   ColorRamp ramp;
   FlightFrames flight;
@@ -303,6 +306,9 @@ typedef struct Raster {
 
 void Raster.close(Raster &r) {
   r.backdrop.close();
+  r.margin.close();
+  r.detail_margin.close();
+  r.pending_margin.close();
   r.flight.close();
   free(r.samples);
   free(r.exact);
@@ -551,9 +557,9 @@ static Bounds _project_rect(const Camera &c, cui_color *pixels, SampleImage &ima
     return painted;
   }
   if (width <= 2) {
-    // Start at zero on the exact grid. Reach a one-sample filter when the
-    // projected pixel width has fallen by one eighth.
-    double aperture = fmax(0, fmin(1, 8 * (1 - width)));
+    // Keep the exact grid sharp. Widen the filter on either side of
+    // unit scale so subpixel changes cannot flash a single source sample.
+    double aperture = fmin(1, 8 * fabs(1 - width));
     if (!_resample_rows(pixels + at, target ? target->spacing + at : NULL, c.width, spacing, image.sparse, fresh, colors,
                    cols, rows, right-left, bottom-top, (x0 + left*ratio)/step, (y0 + top*ratio)/step, width, aperture)) return (Bounds){0};
     return painted;
@@ -592,58 +598,26 @@ void Raster.paint_flight(Raster &r, const Camera &view) {
   r.dirty = true;
 }
 
-// Soften a change in sample spacing at the actual edge of a cached image.
-static void _feather(Raster &r, size_t inside, int stride, int available, int quality) {
-  int coarse = r.spacing[inside - stride], fine = r.spacing[inside];
-  if (fine != quality || !fine || coarse <= fine || coarse == 255) return;
-  // Spacing is encoded in eighths of an octave around one screen pixel.
-  int octave = (int)fmin(7, fmax(3, (coarse - 128 + 4) / 8));
-  int width = (int)fmin(48, (1 << octave) / 2);
-  cui_color outside = r.pixels[inside - stride];
-  for (int d = 0; d < width && d < available; d++, inside += stride) {
-    if (r.spacing[inside] != fine) break;
-    int t = (d + 1) * 256 / (width + 1);
-    t = t * t * (768 - 2*t) >> 16;
-    r.pixels[inside] = _blend(outside, r.pixels[inside], t, 256);
-  }
-}
-
-static void _feather_bounds(Raster &r, Bounds b, Bounds clip, int quality) {
-  if (b.right <= b.x || b.bottom <= b.y || !quality) return;
-  int w = r.camera.width, across = (b.right - b.x + 1) / 2, down = (b.bottom - b.y + 1) / 2;
-  for (int y = b.y; y < b.bottom && (b.x > clip.x || b.right < clip.right); y++) {
-    size_t row = (size_t)y * w;
-    if (b.x > clip.x) _feather(r, row + b.x, 1, across, quality);
-    if (b.right < clip.right) _feather(r, row + b.right - 1, -1, across, quality);
-  }
-  for (int x = b.x; x < b.right && (b.y > clip.y || b.bottom < clip.bottom); x++) {
-    if (b.y > clip.y) _feather(r, (size_t)b.y * w + x, w, down, quality);
-    if (b.bottom < clip.bottom) _feather(r, (size_t)(b.bottom - 1) * w + x, -w, down, quality);
-  }
-}
-
-static void _paint_layers(Raster &r, SampleImage *layers[5], Bounds clip) {
+static void _paint_layers(Raster &r, SampleImage *layers[7], Bounds clip) {
   if (clip.x >= clip.right || clip.y >= clip.bottom) return;
-  for (int i = 0; i < 5; i++) {
-    SampleImage *source = layers[i];
-    if (!source->colors) continue;
-    Bounds box = _project_rect(r.camera, r.pixels, *source, &r, clip, false);
-    _feather_bounds(r, box, clip, _projected_spacing(r.camera, *source));
-  }
+  for (int i = 0; i < 7; i++) _project_rect(r.camera, r.pixels, *layers[i], &r, clip, false);
 }
 
 // For a fresh clip, the finest opaque source can be copied without checking
 // the destination at each pixel. Only its exposed margins need other sources.
 static void _paint_sources(Raster &r, Bounds clip, bool fresh) {
   if (clip.x >= clip.right || clip.y >= clip.bottom) return;
-  SampleImage *layers[] = {&r.backdrop, &r.history[2], &r.history[1], &r.history[0], &r.preview};
+  SampleImage *layers[] = {&r.backdrop, &r.margin, &r.detail_margin, &r.history[2], &r.history[1], &r.history[0], &r.preview};
   if (!fresh) { _paint_layers(r, layers, clip); return; }
   SampleImage *best = NULL;
   int finest = 255;
-  for (int i = 0; i < 5; i++) {
+  for (int i = 0; i < 7; i++) {
     if (!layers[i]->colors) continue;
     int spacing = _projected_spacing(r.camera, *layers[i]);
-    if (spacing <= finest) { finest = spacing; best = layers[i]; }
+    if (spacing < finest || (spacing == finest && layers[i]->camera.width >= best->camera.width)) {
+      finest = spacing;
+      best = layers[i];
+    }
   }
   if (best && !best->sparse) {
     Bounds box = _project_rect(r.camera, r.pixels, *best, &r, clip, true);
@@ -652,7 +626,6 @@ static void _paint_sources(Raster &r, Bounds clip, bool fresh) {
       _paint_layers(r, layers, (Bounds){clip.x, box.y, box.x, box.bottom});
       _paint_layers(r, layers, (Bounds){box.right, box.y, clip.right, box.bottom});
       _paint_layers(r, layers, (Bounds){clip.x, box.bottom, clip.right, clip.bottom});
-      _feather_bounds(r, box, clip, finest);
       // A dense source at four screen pixels per sample or finer can
       // carry the next wheel tick without a fresh round of worker jobs.
       if (finest <= 144 && !box.x && !box.y && box.right == r.camera.width && box.bottom == r.camera.height)
@@ -668,7 +641,12 @@ void Raster.recolor(Raster &r, const MapSettings &s, const ColorRamp &ramp) {
   r.projected = false;
   r.settings = s;
   r.ramp = ramp;
-  _color_backdrop(r.backdrop, s, ramp);
+  r.backdrop.recolor(s, ramp);
+  _smooth_backdrop(r.backdrop);
+  r.margin.recolor(s, ramp);
+  _smooth_backdrop(r.margin);
+  r.detail_margin.recolor(s, ramp);
+  r.pending_margin.recolor(s, ramp);
   for (int i = 0; i < 3; i++) r.history[i].recolor(s, ramp);
   r.preview.recolor(s, ramp);
   r.flight.current.recolor(s, ramp);
@@ -774,6 +752,8 @@ bool Raster.set_view(Raster &r, Camera view, const MapSettings &s, const ColorRa
   next.last_frame = r.last_frame;
   next.dirty = true;
   next.projected = !next.step || !aligned || !r.fading;
+  next.detail_margin = r.detail_margin; r.detail_margin = (SampleImage){0};
+  next.margin = r.margin; r.margin = (SampleImage){0};
   next.backdrop = r.backdrop;
   r.backdrop = (SampleImage){0};
   next.flight.generation = r.flight.generation;
@@ -841,13 +821,22 @@ static void _rank_tiles(Raster &r) {
   qsort(r.tiles, r.tile_count, sizeof *r.tiles, _compare_tiles);
 }
 
+// Anchor each refinement grid to the complex plane. An integer pan then
+// samples the same world coordinates in the overlap, including on reversal.
+static int _grid_origin(double camera_edge, int step) {
+  int remainder = (int)fmod(camera_edge, step);
+  return remainder <= 0 ? -remainder : step - remainder;
+}
+
 // Publish a coarse grid only once its neighbors have arrived. Retain the
 // independent grid so the next camera need not rescale a rescaled frame.
 static void _publish_level(Raster &r) {
   int step = r.step, w = r.camera.width, h = r.camera.height;
   // Include one grid neighbor on each side for interpolation at the work boundary.
-  int x0 = (int)fmax(0, (r.work.x / step - 1) * step);
-  int y0 = (int)fmax(0, (r.work.y / step - 1) * step);
+  int phase_x = _grid_origin(r.camera.left, step), phase_y = _grid_origin(r.camera.top, step);
+  int x0 = phase_x + (int)fmax(0, ((r.work.x - phase_x) / step - 1) * step);
+  int y0 = phase_y + (int)fmax(0, ((r.work.y - phase_y) / step - 1) * step);
+  if (x0 >= w || y0 >= h) return;
   Camera region = r.camera;
   region.left += x0; region.top += y0;
   region.width = (int)fmin(w, r.work.right + 2 * step) - x0;
@@ -927,6 +916,68 @@ static void _advance(Raster &r) {
   if (r.step == 1) _rank_tiles(r);
 }
 
+// Do not rebuild a margin for each small drag. Replace it when less than
+// half its original padding remains on any side of the moving viewport.
+static bool _margin_covers(const SampleImage &image, const Camera &view, int padding_divisor) {
+  if (!image.samples || !_aligned(image.camera, view)) return false;
+  double x = view.left - image.camera.left, y = view.top - image.camera.top;
+  int pad_x = view.width / padding_divisor, pad_y = view.height / padding_divisor;
+  return x >= pad_x && y >= pad_y && x + view.width + pad_x <= image.camera.width &&
+         y + view.height + pad_y <= image.camera.height;
+}
+
+// First sample a wide margin at coarse spacing, then refine the nearer
+// margin. Keep each finished grid until another finishes. Only the offscreen
+// samples need worker time; the visible viewport is already exact.
+static bool _take_margin(Raster &r, RenderJob &job) {
+  if (!r.samples || r.camera.width < 8 || r.camera.height < 8) return false;
+  SampleImage *next = &r.pending_margin;
+  if (!next->samples) {
+    Camera c = r.camera;
+    bool detail = _margin_covers(r.margin, c, 4);
+    if (detail && _margin_covers(r.detail_margin, c, 8)) return false;
+    int divisor = detail ? 4 : 2;
+    int left = c.width / divisor, top = c.height / divisor;
+    c.left -= left; c.top -= top;
+    c.width += 2 * left; c.height += 2 * top;
+    int step = detail ? 1 : 4;
+    size_t limit = detail ? 4 * 1024 * 1024 : 512 * 1024;
+    while ((size_t)((c.width + step - 1) / step) * ((c.height + step - 1) / step) > limit) step *= 2;
+    size_t count = (size_t)((c.width + step - 1) / step) * ((c.height + step - 1) / step);
+    next->camera = c;
+    next->step = step;
+    next->samples = calloc(count, sizeof *next->samples);
+    next->colors = malloc(count * sizeof *next->colors);
+    if (!next->samples || !next->colors) { SampleImage.close(*next); return false; }
+    r.margin_cursor = r.margin_received = 0;
+  }
+  Camera c = next->camera;
+  int step = next->step, cols = (c.width + step - 1) / step;
+  int left = (c.width - r.camera.width) / 2, top = (c.height - r.camera.height) / 2;
+  while (_take_row(*next, r.margin_cursor, r.generation, MARGIN_JOB, job)) {
+    int x = job.x % cols * step, y = job.x / cols * step - top;
+    // Keep the final packet on a worker even for a very short, wide image.
+    if (y < 0 || y >= r.camera.height || r.margin_cursor == cols * ((c.height + step - 1) / step)) return true;
+    if (x < left || x >= left + r.camera.width) {
+      if (x < left) {
+        int n = (int)fmin(job.count, (left - x + step - 1) / step);
+        r.margin_cursor -= job.count - n;
+        job.count = n;
+      }
+      return true;
+    }
+    int n = (int)fmin(job.count, (left + r.camera.width - x + step - 1) / step);
+    size_t src = (size_t)y * r.camera.width + x - left;
+    for (int i = 0; i < n; i++) {
+      next->samples[job.x + i] = r.samples[src + i * step];
+      next->colors[job.x + i] = r.pixels[src + i * step];
+    }
+    r.margin_cursor -= job.count - n;
+    r.margin_received += n;
+  }
+  return false;
+}
+
 bool Raster.next(Raster &r, RenderJob &j) {
   if (r.flight.id) return r.flight.take(j);
   while (r.step) {
@@ -943,8 +994,10 @@ bool Raster.next(Raster &r, RenderJob &j) {
     j.top = r.camera.top + t.y + r.camera.offset_y;
     j.scale = r.camera.scale;
     int columns = (TILE_WIDTH / r.step), rows = TILE_HEIGHT / r.step;
+    int phase_x = r.step == 1 ? 0 : _grid_origin(r.camera.left, r.step);
+    int phase_y = r.step == 1 ? 0 : _grid_origin(r.camera.top, r.step);
     while (r.cursor < rows * columns && j.count < BATCH) {
-      int p = r.cursor++, dx = p % columns * r.step, dy = p / columns * r.step;
+      int p = r.cursor++, dx = p % columns * r.step + phase_x, dy = p / columns * r.step + phase_y;
       int x = t.x + dx, y = t.y + dy;
       if (x >= r.camera.width || y >= r.camera.height || r.exact[(size_t)y * r.camera.width + x]) continue;
       if (r.step == PREVIEW_STEP) {
@@ -956,7 +1009,7 @@ bool Raster.next(Raster &r, RenderJob &j) {
     if (r.cursor == rows * columns) { r.tile++; r.cursor = 0; }
     if (j.count) { r.outstanding++; r.points += j.count; return true; }
   }
-  return false;
+  return _take_margin(r, j);
 }
 
 bool Raster.accept(Raster &r, const RenderJob &j) {
@@ -967,6 +1020,22 @@ bool Raster.accept(Raster &r, const RenderJob &j) {
     return true;
   }
   if (j.generation != r.generation) return false;
+  if (j.kind == MARGIN_JOB) {
+    SampleImage *next = &r.pending_margin;
+    memcpy(next->samples + j.x, j.samples, j.count * sizeof(float));
+    _color_samples(next->colors + j.x, j.samples, j.count, r.settings, r.ramp);
+    r.margin_received += j.count;
+    int step = next->step;
+    if (r.margin_received == ((next->camera.width + step - 1) / step) * ((next->camera.height + step - 1) / step)) {
+      bool wide = next->camera.width == r.camera.width + 2 * (r.camera.width / 2);
+      SampleImage *finished = wide ? &r.margin : &r.detail_margin;
+      if (wide) _smooth_backdrop(*next);
+      SampleImage.close(*finished);
+      *finished = *next;
+      *next = (SampleImage){0};
+    }
+    return true;
+  }
   for (int i = 0; i < j.count; i++) {
     int x = j.x + j.indices[i] % TILE_WIDTH, y = j.y + j.indices[i] / TILE_WIDTH;
     if (j.step == PREVIEW_STEP) {

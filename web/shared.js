@@ -189,5 +189,5 @@ window.onhashchange = () => location.reload();
 controls = await mountFooter(viewport, paletteChanged, fragment, 'shared.html');
 if (params.has('test')) window.sharedViewer = {
   seek(x,y,z) { core._view_seek(x,y,z); update(); },
-  stats: () => ({completed, points: core._view_points(), fading: !!core._view_fading(), step: core._view_step(), peakWorkers, transfers}),
+  stats: () => ({completed, pendingWorkers, points: core._view_points(), fading: !!core._view_fading(), step: core._view_step(), peakWorkers, transfers}),
 };

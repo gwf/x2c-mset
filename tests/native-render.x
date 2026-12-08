@@ -45,8 +45,8 @@ static void _check_workers(const MapSettings &s, const ColorRamp &ramp) {
     _settle(r);
     printf("Native requested %zu sample points at path position %d.\n", r.points, i);
     if (i == 1) {
-      _require(r.points >= 8 * 240 && r.points < 2048, "pan resampled the overlap");
-      _require(r.work.x == 312 && r.work.right == 320 && r.work.y == 0 && r.work.bottom == 240,
+      _require(!r.points, "pan resampled the prepared margin");
+      _require(r.work.x >= r.work.right || r.work.y >= r.work.bottom,
                "pan repainted the exact overlap");
     }
     if (i >= 3) _require(!r.points, "return to a complete view issued work");
@@ -150,29 +150,43 @@ static void _check_magnification(void) {
     _require(result[i].r == (i % 2 ? 255 : 0), "aligned stripe lost contrast");
 }
 
-// A white cached view on blue coverage makes a hard rectangle measurable.
+// A prepared margin must survive cancellation and paint exterior coordinates
+// from the wider grid without extending any exterior color into the overlap.
 static void _check_coverage_edge(const MapSettings &s, const ColorRamp &ramp) {
   Raster r = {0};
   defer r.close();
   Camera c = centered_camera(192, 128, -1.6, .8, home_scale(192, 128) / 32);
   _require(r.set_view(c, s, ramp), "could not open coverage fixture");
   _settle(r);
+  while (!r.margin.colors) r.batch();
   for (int i = 0; i < c.width * c.height; i++) r.pixels[i] = CUI_RGB(0xffffff);
-  SampleImage *back = &r.backdrop;
-  int step = back->step;
-  int cols = (back->camera.width + step - 1) / step, rows = (back->camera.height + step - 1) / step;
-  for (int i = 0; i < cols * rows; i++) back->colors[i] = CUI_RGB(0x0000ff);
+  int step = r.margin.step, cols = (r.margin.camera.width + step - 1) / step;
+  for (int i = 0; i < cols * ((r.margin.camera.height + step - 1) / step); i++)
+    r.margin.colors[i] = CUI_RGB(0x0000ff);
   Camera wider = centered_camera(192, 128, -1.6, .8, c.scale * 1.5);
   _require(r.set_view(wider, s, ramp), "could not expose the cached edge");
   cui_color *row = r.display + 64 * 192;
-  _require(row[0].b == 255 && !row[0].r && row[96].r == 255, "lost background or central detail");
-  int mixed = 0, last = 0;
-  for (int x = 0; x < 96; x++) {
-    _require(row[x].r >= last && row[x].b == 255, "discontinuous or darkened coverage edge");
-    if (row[x].r && row[x].r < 255) mixed++;
-    last = row[x].r;
+  _require(!row[0].r && row[0].b == 255 && row[96].r == 255, "lost sampled exterior or central detail");
+  for (int x = 0; x < 192; x++) _require(row[x].r == 0 || row[x].r == 255, "margin color leaked inside the sharp image");
+  _settle(r);
+  RenderJob late;
+  _require(r.next(late) && late.kind == MARGIN_JOB, "missing new margin work");
+  _require(r.set_view(c, s, ramp) && !r.accept(late), "stale margin worker replaced the cache");
+}
+
+static void _check_pan_grid(const MapSettings &s, const ColorRamp &ramp) {
+  Raster r = {0};
+  defer r.close();
+  Camera c = centered_camera(131, 95, -.553, .556, home_scale(131, 95) / 2600);
+  for (int frame = 0; frame < 3; frame++) {
+    _require(r.set_view(c, s, ramp), "could not pan the unfinished grid");
+    while (r.step >= PREVIEW_STEP) r.batch();
+    Camera grid = r.preview.camera;
+    _require(r.preview.colors && !fmod(grid.left, PREVIEW_STEP) && !fmod(grid.top, PREVIEW_STEP),
+             "pan shifted the world positions of the preview samples");
+    c.left += frame ? -7 : 7;
+    c.top += frame ? 3 : -3;
   }
-  _require(mixed >= 4, "cached image had a hard edge");
 }
 
 // A missing red sample contributes zero coverage. Its blue underlay must
@@ -302,7 +316,7 @@ static void _write_motion(const char *path, const MapSettings &s, const ColorRam
   for (int i = 0; i < 4; i++) {
     nav.seek(views[i][0], views[i][1], views[i][2]);
     _require(nav.frame(r, 320, 240, i, s, ramp), "could not open motion fixture");
-    if (!i) _settle(r);
+    if (!i) { _settle(r); while (!r.detail_margin.colors) r.batch(); }
     r.present(i, 0);
     if (i) _require(out.write_all(r.display, 320 * 240 * sizeof *r.display), "could not write motion fixture");
   }
@@ -325,6 +339,7 @@ int main(int argc, char **argv) {
   _check_reduced_history(s, ramp);
   _check_coverage_edge(s, ramp);
   _check_sparse_edge();
+  _check_pan_grid(s, ramp);
   _check_transitions(s, ramp);
   double scale = home_scale(320, 240) / 16;
   Camera c = centered_camera(320, 240, -.738, .135, scale);

@@ -48,7 +48,7 @@ async function main() {
       counts.push((await stats()).points);
     }
     assert.equal(await digest(page), first);
-    assert.equal(counts[1], 8 * 240);
+    assert.ok(counts[1] <= 8 * 240, 'pan recomputed previously visible pixels');
     assert.deepEqual(counts.slice(-2), [0,0]);
     console.log('Cold, pan, zoom, return, original sample counts:', counts.join(', '));
     // Drive real input for the nonintegral zoom-out, then reopen the same URL cold.
@@ -159,7 +159,7 @@ async function main() {
         assert.equal(colored, 15900, file + ' exposed border');
         if (file === 'shared') {
           await margin.goto(root + 'shared.html?page&test&fade=0#view=-0.519,0.477,32');
-          await margin.waitForFunction(() => window.sharedViewer?.stats().completed);
+          await margin.waitForFunction(() => window.sharedViewer?.stats().completed && !sharedViewer.stats().pendingWorkers);
           await margin.evaluate(() => { window.holdReplies = true; });
           const native = await fs.readFile('builds/checks/motion.rgba');
           const views = [[-.519, .477, 17], [-.49, .48, 17], [-1.6, .8, 8]];
