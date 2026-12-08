@@ -195,6 +195,43 @@ The smoother moving image costs some fine contrast. Across 12 inward camera posi
 
 On the reported view, an offscreen native replay with worker results held also checked the probe coordinates. The previous renderer produced 9,924 false-black probes in 149 changed-camera frames. The revised renderer produced 0 in 212. The slow-escaping cusp fixture checked every pixel across 206 full-resolution native frames.
 
+## Feathered coverage and Chrome presentation at `bc871bf`
+
+The web recording shows a sharp rectangle of detail surrounded by broad areas of color around six seconds in. The shared renderer publishes sampling passes after their neighbors arrive. The visible rectangle marks the edge of a previously sampled camera. The sharp edge can remain visible even when workers return no results.
+
+A replay started at (−0.5530783061305256, 0.5564263460994396) at 2,600.60× and zoomed outward with worker replies held. At 1,838.90×, the mean adjacent-pixel RGB jump at the left coverage boundary fell from 33.5 to less than 0.1 on a 0–255 scale. All 1,572,864 RGBA pixels in that Chrome frame matched the native raster at the same camera with the same source coverage.
+
+Both hosts blend the inside edge of a projected image with the available exterior color. The blend width increases with the coarser sample spacing, up to 48 backing pixels. Missing samples contribute fractional coverage when filtered. The source samples remain available for exact rendering. A wide area outside all detailed coverage still looks coarse until more samples arrive.
+
+### Wheel input to visible frame
+
+Run `node tests/gesture-timing.cjs --trace-wheel <viewer-url>` in a checkout with the browser dependencies installed. Each gesture sends 48 trusted wheel inputs over 800 ms to headless Chrome at 1536×1024. The trace matches the requested zoom and the last camera submitted during a main-thread animation frame to Chrome's presentation feedback for that frame. Superseded cameras contribute no timing sample. These measurements end at compositor presentation feedback. They exclude physical input-device and monitor delays.
+
+On the boundary path, the table gives the median of three per-run p95 gaps between presented camera positions, in milliseconds.
+
+| Chrome viewer | Outward | Inward | Out then in | In then out |
+| --- | ---: | ---: | ---: | ---: |
+| Frozen browser, ba2033a | 17.6 | 17.5 | 18.4 | 17.6 |
+| Spike, 228afe6 | 17.8 | 17.2 | 17.8 | 17.6 |
+| Spike, 47667db | 19.9 | 20.0 | 17.8 | 18.3 |
+| Revised spike, bc871bf | 17.5 | 18.5 | 17.9 | 17.7 |
+
+The earlier slowdown appeared in frame spacing. Per-event traces give a different result for response time. From Chrome's dispatch to compositor presentation, inward p95 improved from 12.3 ms at `228afe6` to 9.6 ms at `47667db`. The inward-first reversal improved from 12.2 to 10.0 ms. In one slow pair on `47667db`, the events arrived at the handler 20.9 ms apart, canvas submissions were 21.2 ms apart, and presentations were 21.5 ms apart. Most of that particular gap was already present at dispatch.
+
+The previous spike sent a median 16,494 worker packets during inward zoom and 16,446 during the inward-first reversal. While a dense source covers the view at four backing pixels per sample or finer, Chrome now postpones new refinement work until wheel input pauses for 50 ms. The revised counts were 5,436 and zero. The renderer continues refinement when detail becomes coarser or the gesture exposes a margin. It also reuses unaligned incomplete frame buffers and returned worker packet buffers.
+
+Inward p95 now measures 4.7 ms from dispatch to canvas submission and 4.3 ms from canvas submission to presentation. Chrome reported 8.8 ms for the whole dispatch-to-presentation interval, compared with 2.0 ms for the frozen viewer. The equivalent reversal readings were 9.5 and 2.1 ms. Across the entire path from event timestamp to presentation, inward p95 was 41.3 ms revised and 35.1 ms frozen. Reversal p95 was 41.5 and 35.0 ms. Quantiles for separate stages need not add to the quantile for the complete path.
+
+At the 2,600.60× recording location, a separate run in each viewer gave inward frame gaps of 18.9 ms before, 19.2 ms revised and 18.2 ms frozen. Inward-first reversal gaps were 17.7, 17.3 and 18.1 ms. This scene did not reproduce the boundary workload's inward cadence improvement.
+
+### Black edges, sparkle and native timing
+
+On the two deep scenes above, 576 Chrome canvas submissions yielded 44,352 probes and zero false-black results, with workers both held and live. Native also passed the slow-escaping exterior check across 203 full frames. The reported deep location had zero false-black probes across 208 changed native frames. Exterior perimeter tests passed for pan, outward zoom, and both reversals on both hosts.
+
+On matched three-frame sequences, mean inward one-frame outliers per 384×384 crop remained 0.4 in Chrome over 45 sequences, and 3.3 on native over 20 sequences. On the inward-first reversal, Chrome stayed at 8.4 over 42 sequences and native at 3.2 over 18. Across independently timed native captures, reversal outliers rose from 6.1 to 12.1. Different intermediate camera positions still affect what the user sees.
+
+Offscreen native frame timing varied across runs. In the contemporaneous three-run comparison, inward p95 gaps rose from 22.0 to 26.9 ms and inward-first reversal gaps fell from 27.6 to 24.4 ms. A second revised run pair measured 24.7 and 22.2 ms respectively. With workers held and the same 48 camera positions, native inward projection p95 alone fell from 3.75 to 2.80 ms and inward-first reversal from 3.76 to 3.05 ms. The complete native frame loop still has an inward timing gap. AppKit window latency was not measured.
+
 ## Remaining differences
 
 The original browser scatters individual high-contrast pixels across 16 waves and refines its offscreen margin. The shared renderer prioritizes tiles and uses a coarse interpolated margin. The order of refinement and the fade during a reversal still differ. Long interactive sessions, memory pressure, and other browsers remain unverified.
