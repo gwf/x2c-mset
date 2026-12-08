@@ -52,7 +52,7 @@ In headless Chrome on this Mac, the starting camera was centred at (−0.5422583
 
 The flight frames were captured as magnification crossed 12,000×, 3,000×, 700×, 150×, and 30×. Actual capture magnifications varied slightly with the animation frames. At 1536×1024, a separate run reached the vicinity of Home in 2.7 seconds on the initial spike, 10.0 seconds on the revision, and 14.7 seconds on the checkpoint browser. The 95th percentile interval between camera changes was 18 ms on the revision. The slowest interval was 360 ms. Those are observations from one flight.
 
-## Pan and zoom with independent workers
+## Pan and zoom at `f640933`
 
 At `55d4cac`, the shared renderer started sampling the surrounding area only after the current view settled. A long gesture could outrun the available samples. Native collected worker results for up to five milliseconds before painting and paused detail requests during input. The browser could paint immediately and continued requesting detail. Both displayed individual worker samples before the neighboring samples arrived.
 
@@ -74,6 +74,38 @@ An isolated pixel differed from each of its four neighbors by at least 50 in at 
 The higher quality has a cost. In two 1536×1024 Chrome runs on the same boundary path, median time inside the camera update rose from 12.7 and 13.9 ms to 32.2 and 31.2 ms. Those times exclude the subsequent canvas paint. The revision still needs work to sustain smooth full-resolution gestures.
 
 The regression suite also compares the displayed RGBA buffers for a zoom and two pans with new worker replies held. Both targets produce identical bytes at all three cameras. Separate checks cover incomplete grid publication, a pan during a fade, minification of alternating stripes, and newly exposed exterior pixels.
+
+## Full-resolution gestures at `55f3cd5`
+
+The revised browser and macOS viewers recovered the frozen browser's typical 60 Hz cadence. The frozen browser still produced more even zoom intervals. Both spike hosts kept the exposed edges colored.
+
+Chrome received 48 trusted drag or wheel events over 800 ms. A separate native test window received the corresponding AppKit events through its Cocoa responders. Each viewer drew 1536×1024 pixels in a 768×512 viewport. The drag moved 528 logical pixels at 32× in the exterior. The wheel gestures moved between 5.12× and 40.94× near (−0.51906, 0.47664). Each run started with a settled image, used the same palette, and verified the endpoint.
+
+| Viewer | Pan p95 gap | Zoom out p95 gap | Zoom in p95 gap |
+| --- | ---: | ---: | ---: |
+| Frozen browser, `ba2033a` | 17.6 ms | 17.4 ms | 17.5 ms |
+| Revised browser | 17.4 ms | 23.6 ms | 22.2 ms |
+| Revised macOS window | 20.0 ms | 25.3 ms | 25.2 ms |
+
+Each cell gives the median of three runs' 95th-percentile intervals between different camera views. Chrome sampled the camera drawn to the canvas once per animation frame. Native recorded completion of the frame function after the texture upload. The Mac's Retina display supports 120 Hz. The test supplied input at 60 Hz and used software timestamps.
+
+The previous spike browser at `f640933` showed 26 distinct outward zoom positions in one timing run. Its p95 gap was 58.1 ms. The revision showed 45–47 positions in three runs, against 46 on the frozen browser. Native submitted all 48 positions in every revised run. The frozen and revised browsers showed their first outward zoom position after approximately 50 ms and 49 ms respectively. The median time to the last position was 817 ms and 822 ms.
+
+On a pan, the shared renderer copies the overlap by row and restricts sampling, interpolation, and final coloring to the area still missing exact pixels. For zooms, it reuses horizontally filtered rows and caches successively halved versions of completed images within the history budget. The browser combines inputs within a display refresh. Native collects ready worker batches immediately during motion. Full-resolution refinement continues during gestures.
+
+### Moving-image quality
+
+Separate captures withheld all new worker replies after the initial exterior view settled. An eightfold zoom-out and the 528-point drag produced zero black pixels in the four-pixel perimeter of every observed moving frame, on both hosts.
+
+For the boundary zoom, we compared a 384×384 center crop of each captured frame with settled pixels at the same camera. A candidate sparkle pixel differed from each of its four neighbors by 50 or more in at least one RGB channel and lacked that feature in the settled image. We counted it as a one-frame outlier only if it disappeared at the same world location in both neighboring frames, allowing one pixel of positional tolerance.
+
+During outward zoom, one-frame outliers per frame fell from 30 to 22 on native and from 36 to 19 in Chrome, compared with `f640933`. Inward zoom still showed more sparkle than the frozen browser. Across 36 browser frame triples with matching camera positions, the frozen crop averaged zero one-frame outliers and the revised crop averaged 18. On the 15 matched inward native triples, the previous and revised spike both averaged 16. These measurements cover one part of the boundary and one palette.
+
+The reduction in outward sparkle also cost some fidelity on this fixture. At 12 positions along the outward path, native mean absolute RGB error rose from 3.88 to 4.71 and browser error rose from 3.51 to 3.83 on a 0–255 scale. The frozen browser measured 2.66. Pixel capture and readback ran separately from the timing runs.
+
+### Reproduce the gestures
+
+Run `node tests/gesture-timing.cjs <frozen-still.html URL> <spike-shared.html URL>` with the two viewers served locally. Add `--edges` and supply the spike URL to repeat the delayed-worker perimeter check. Run `python3 tests/native-gestures.py 55f3cd5` for the native timing test on a 2× display. It builds the specified revision in a temporary directory and opens a dedicated window for each gesture.
 
 ## Remaining differences
 
