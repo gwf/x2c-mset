@@ -6,8 +6,8 @@ typedef struct MapEntry {
   struct MapEntry *previous, *next;
 } MapEntry;
 
-static MapEntry first = { .values = { .stops = DEFAULT_STOPS, .saturation = 100,
-  .contrast = 100, .brightness = 100, .cycles = DEFAULT_CYCLES } };
+static MapEntry first = { .values = { .seed = DEFAULT_SEED, .rotation = DEFAULT_ROTATION, .stops = DEFAULT_STOPS, .cycles = DEFAULT_CYCLES,
+  .saturation = DEFAULT_SATURATION, .contrast = DEFAULT_CONTRAST, .brightness = DEFAULT_BRIGHTNESS } };
 static MapEntry *current = &first;
 
 MapSettings *mandelbrot_footer_state(void) {

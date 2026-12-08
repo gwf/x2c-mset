@@ -48,6 +48,10 @@
   url.search = location.search;
   url.hash = location.hash;
   frame.src = url.href;
+  window.addEventListener('hashchange', () => {
+    url.hash = location.hash;
+    frame.contentWindow.location.replace(url.href);
+  });
   window.addEventListener('message', event => {
     if (event.origin === location.origin && event.source === frame.contentWindow &&
         typeof event.data?.view === 'string' && event.data.view.startsWith('#view='))

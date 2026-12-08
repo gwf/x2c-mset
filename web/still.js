@@ -1,15 +1,14 @@
 import {PaletteImages} from './palette-images.js';
-import {mountFooter} from './footer.js';
-import {defaultStopCount} from './palettes.js';
+import {mountFooter, initialColors} from './footer.js';
 // Progressive Mandelbrot viewer. A moving pan has a provisional coarse pass.
 // All settled detail passes share one iteration ceiling.
 const canvas = document.querySelector('canvas');
-let palette = {seed: 0, stops: defaultStopCount, cycles: 3, contrast: 100, phase: 0};
+const viewport = document.querySelector('main');
+const errorNotice = document.querySelector('#viewer-error');
+let {palette, fragment: paletteFragment} = initialColors(canvas);
 const paletteImages = new PaletteImages(palette);
 const screen = paletteImages.context(canvas, {alpha: false});
-const errorNotice = document.querySelector('#viewer-error');
 const replay = document.querySelector('#replay');
-const viewport = document.querySelector('main');
 const panel = document.querySelector('#panel');
 const fade = document.querySelector('#fade');
 let controls;
@@ -194,8 +193,6 @@ function centered(real, imaginary, scale) {
 
 }
 
-const initial = centered(Math.round(-0.552269972639047 * 2 ** 35) / 2 ** 35,
-  Math.round(0.472756529840722 * 2 ** 35) / 2 ** 35, 2 ** -35 / density);
 function readView() {
   const hash = new URLSearchParams(location.hash.slice(1));
   const value = hash.get('view');
@@ -205,9 +202,11 @@ function readView() {
     return centered(params[0], params[1], savedScale);
   if (params?.length === 3 && params.every(Number.isFinite) && params[2] >= 1)
     return centered(params[0], params[1], params[2] <= 1 + 4 * Number.EPSILON ? homeScale : homeScale / params[2]);
-  return initial;
+  return centered(-0.5, 0, homeScale);
 }
 let camera = readView();
+// Opening another shared fragment in this tab starts the linked camera and palette.
+window.addEventListener('hashchange', () => location.reload());
 
 function sameView(a, b) {
   return a.left === b.left && a.top === b.top && a.scale === b.scale;
@@ -502,13 +501,19 @@ zoomSlider.addEventListener('input', () => {
 });
 zoomSlider.addEventListener('change', () => { scrubEnd = undefined; syncDepth(); });
 
+function viewFragment() {
+  const {scale, left, top} = camera;
+  const center = scale === homeScale ? '-0.5,0'
+    : [(left + width / 2) * scale, -(top + height / 2) * scale].join(',');
+  const mag = homeScale / scale;
+  return '#view=' + center + (Number.isFinite(mag) ? ',' + mag : '&scale=' + scale)
+    + '&palette=' + paletteFragment;
+}
+
 function rememberView() {
   if (destination) try { sessionStorage.setItem(destinationKey, JSON.stringify(destination)); } catch {}
   syncDepth();
-  const {scale, left, top} = camera;
-  const center = [(left + width / 2) * scale, -(top + height / 2) * scale].join(',');
-  const mag = homeScale / scale;
-  history.replaceState(null, '', '#view=' + center + (Number.isFinite(mag) ? ',' + mag : '&scale=' + scale));
+  history.replaceState(null, '', viewFragment());
   if (viewport.classList.contains('embedded')) parent.postMessage({view: location.hash}, location.origin);
 }
 
@@ -1373,7 +1378,7 @@ new ResizeObserver(() => {
   stopFlight();
   old.image = snapshot();
   measureCanvas();
-  camera = centered(centerX, centerY, camera.scale * (homeScale / oldHomeScale));
+  camera = centered(centerX, centerY, camera.scale === oldHomeScale ? homeScale : camera.scale * (homeScale / oldHomeScale));
   cache.length = 0;
   activeFade = null;
   interruptedViews.length = 0;
@@ -1393,7 +1398,11 @@ syncControls();
 syncDepth();
 zoomSlider.disabled = false;
 let pendingPalette, paletteFrame = 0;
-function changePalette(next) {
+function changePalette(next, fragment) {
+  if (fragment && fragment !== paletteFragment) {
+    paletteFragment = fragment;
+    rememberView();
+  }
   next = {cycles: 1, ...next};
   if (Object.keys(next).every(key => next[key] === (pendingPalette ?? palette)[key])) return;
   pendingPalette = next;
@@ -1410,5 +1419,7 @@ if (query.has('test')) window.mandelbrotPalette = {
   replaySamePalette: () => paletteImages.recolor(palette),
   diagnostics: () => ({...paletteImages.diagnostics(), orbitBytes: orbitCache?.bytes ?? 0, resumedOrbits, terminalOrbits, reusedPoints, interruptedBytes: (collecting ?? interrupted)?.tags.byteLength * 5 || 0, generation, fading: !!activeFade, camera: {...camera}, palettePending: !!paletteFrame}),
 };
-mountFooter(viewport, changePalette).then(host => { controls = host; }).catch(error => { errorNotice.textContent = 'Palette controls failed: ' + error.message; });
+mountFooter(viewport, changePalette, viewFragment).then(host => { controls = host; }).catch(error => {
+  errorNotice.textContent = 'Palette controls failed: ' + error.message;
+});
 render(false);

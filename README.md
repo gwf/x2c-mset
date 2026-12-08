@@ -1,6 +1,6 @@
 # mset
 
-Explore the Mandelbrot set in a native macOS window or a browser. Drag to pan, scroll or pinch to zoom, and use the footer to change the palette. The info card lets you copy a view link, copy an iframe, save the visible fractal as a PNG, or prepare a social post.
+Explore the Mandelbrot set in a native macOS window or a browser. Each viewer opens at the full set, centered on (−0.5, 0) at 1×. Drag to pan, scroll or pinch to zoom, and use the footer to change the palette. The info card lets you copy a view link, copy an iframe, save the visible fractal as a PNG, or prepare a social post.
 
 ## Run a download
 

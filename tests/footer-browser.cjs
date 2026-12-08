@@ -15,7 +15,7 @@ async function probe(browser, origin, ratio, newControls) {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   try {
-    const hash = '#view=-0.6789885087176368,0.3422573003072447,12.67636563576087';
+    const hash = '#view=-0.6789885087176368,0.3422573003072447,12.67636563576087&palette=0,0,4,3,100,100,100';
     await page.goto(origin + '/still-embed.html?test&iterations=512' + hash);
     await page.locator('main').evaluate(main => {
       main.style.cssText='width:1096px;margin:0';

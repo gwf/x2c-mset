@@ -1,3 +1,4 @@
+import defaultPalette from './default-palette.json' with {type: 'json'};
 import createFooter from './footer-ui.js';
 import {paletteWithStops} from './palettes.js';
 
@@ -19,7 +20,25 @@ const sharedPalette = (() => {
 const keys = ['', 'Tab', 'Enter', 'Escape', 'Backspace', 'Delete', ' ', 'ArrowLeft',
   'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'];
 
-export async function mountFooter(viewport, setPalette) {
+function paletteSettings(wasm) {
+  return new Uint32Array(wasm.HEAPU8.buffer, Number(wasm._mandelbrot_footer_state()), 8);
+}
+
+const initialValues = sharedPalette ?? [defaultPalette.seed, defaultPalette.rotation, defaultPalette.stops,
+  defaultPalette.cycles, defaultPalette.saturation, defaultPalette.contrast, defaultPalette.brightness];
+
+function renderPalette(values, canvas) {
+  const [seed, angle, stops, cycles, saturation, contrast, brightness] = values;
+  canvas.style.filter = saturation === 100 && brightness === 100 ? 'none'
+    : 'saturate(' + saturation + '%) brightness(' + brightness + '%)';
+  return {seed, stops, cycles, contrast, phase: (360 - angle) % 360};
+}
+
+export function initialColors(canvas) {
+  return {palette: renderPalette(initialValues, canvas), fragment: initialValues.join(',')};
+}
+
+export async function mountFooter(viewport, setPalette, viewFragment) {
   const byId = id => document.getElementById(id);
   const overlay = byId('controls-overlay'), canvas = viewport.querySelector('canvas');
   const elements = names.map(name => name === 'depth' ? viewport.querySelector('.zoom-slider') : byId(name));
@@ -36,13 +55,9 @@ export async function mountFooter(viewport, setPalette) {
   const paletteNames = ['rotation', 'stops', 'cycles', 'phase', 'saturation', 'contrast', 'brightness'];
   const depth = elements[names.indexOf('depth')];
 
-  function paletteSettings() {
-    return new Uint32Array(wasm.HEAPU8.buffer, Number(wasm._mandelbrot_footer_state()), 8);
-  }
   function refreshPalette() {
-    const offset = Number(wasm._mandelbrot_footer_state());
-    const [seed, angle, stops, saturation, contrast, brightness, index, cycles] =
-      new Uint32Array(wasm.HEAPU8.buffer, offset, 8);
+    const settings = paletteSettings(wasm);
+    const [seed, angle, stops, saturation, contrast, brightness, index, cycles] = settings;
     const key = [seed, stops, contrast].join('/');
     if (key !== paletteKey) {
       const {colors, positions} = paletteWithStops(seed, stops, contrast);
@@ -51,12 +66,11 @@ export async function mountFooter(viewport, setPalette) {
       wasm._footer_set_ramp_count(positions.length);
       paletteKey = key;
     }
-    canvas.style.filter = saturation === 100 && brightness === 100 ? 'none'
-      : 'saturate(' + saturation + '%) brightness(' + brightness + '%)';
     byId('previous').disabled = index === 0;
-    const values = [angle, stops, cycles, angle, saturation, contrast, brightness];
-    paletteNames.forEach((name,i) => { byId(name).value = values[i]; });
-    setPalette({seed, stops, cycles, contrast, phase: (360 - angle) % 360});
+    const dialValues = [angle, stops, cycles, angle, saturation, contrast, brightness];
+    paletteNames.forEach((name,i) => { byId(name).value = dialValues[i]; });
+    const values = paletteFields.map(([i]) => settings[i]);
+    setPalette(renderPalette(values, canvas), values.join(','));
   }
   function refresh() {
     const view = [depth.valueAsNumber,
@@ -70,11 +84,9 @@ export async function mountFooter(viewport, setPalette) {
   // Both share forms carry the current view and palette. A link opens the
   // full-page viewer. Any page that frames still.html shows it in embedded mode.
   function shareText(name) {
-    const hash = new URLSearchParams(location.hash.slice(1));
-    const settings = paletteSettings();
-    hash.set('palette', paletteFields.map(([i]) => settings[i]).join(','));
+    const hash = viewFragment();
     const page = new URL('still.html?page', location.href);
-    page.hash = decodeURIComponent(hash.toString());
+    page.hash = hash;
     if (name === 'copy-link') return page.href;
     const frame = new URL('still.html', page);
     frame.hash = page.hash;
@@ -375,10 +387,8 @@ export async function mountFooter(viewport, setPalette) {
   });
   reducedMotion.addEventListener('change',schedule);
   new ResizeObserver(()=>{rect=overlay.getBoundingClientRect(); draw(); schedule();}).observe(overlay);
-  if (sharedPalette) {
-    const settings = paletteSettings();
-    paletteFields.forEach(([i],n) => { settings[i] = sharedPalette[n]; });
-  }
+  const settings = paletteSettings(wasm);
+  paletteFields.forEach(([i], n) => { settings[i] = initialValues[n]; });
   refreshPalette(); refresh(); draw(); schedule();
   if (test) window.mandelbrotControls = {
     bounds: name => bounds(names.indexOf(name)), reveal, frames: () => frames,

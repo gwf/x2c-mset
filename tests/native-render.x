@@ -23,7 +23,7 @@ static void _settle(Raster &r, const MapSettings &s, const ColorRamp &ramp) {
 }
 
 int main(int argc, char **argv) {
-  _require(argc == 2 || argc == 3, "expected an RGBA path and an optional filtered RGBA path");
+  _require(argc >= 2 && argc <= 4, "expected paths for the render and optionally its filtered and home views");
   Raster r = {0};
   defer r.close();
   MapSettings s = {.stops = DEFAULT_STOPS, .cycles = DEFAULT_CYCLES, .saturation = 100,
@@ -60,7 +60,7 @@ int main(int argc, char **argv) {
   r.recolor(s, ramp);
   _require(r.step == 0, "recolor restarted sampling");
   _write_rgba(r, argv[1]);
-  if (argc == 3) {
+  if (argc >= 3) {
     s.saturation = 50;
     s.brightness = 120;
     r.recolor(s, ramp);
@@ -69,6 +69,15 @@ int main(int argc, char **argv) {
   Camera deep = centered_camera(198, 131, -.552269972639047, .472756529840722, 0x1p-35);
   _require(r.set_view(deep), "could not set deep camera");
   _settle(r, s, ramp);
+  if (argc == 4) {
+    MapSettings preset = {.seed = DEFAULT_SEED, .rotation = DEFAULT_ROTATION, .stops = DEFAULT_STOPS,
+                          .cycles = DEFAULT_CYCLES, .saturation = DEFAULT_SATURATION,
+                          .contrast = DEFAULT_CONTRAST, .brightness = DEFAULT_BRIGHTNESS};
+    _require(ramp.generate(preset), "could not generate default palette");
+    _require(r.set_view(centered_camera(321, 241, -.5, 0, home_scale(321, 241))), "could not set home camera");
+    _settle(r, preset, ramp);
+    _write_rgba(r, argv[3]);
+  }
   puts("Matched single-pass samples after two interrupted pans and at deep zoom.");
   return 0;
 }

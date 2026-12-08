@@ -267,14 +267,14 @@ static void _first_dials(Ui ui, float size) {
   MapSettings *s = mandelbrot_footer_state();
   _dial(ui, STOPS, "Stops", s.stops, 2, MAX_STOPS, DEFAULT_STOPS, size, "");
   _dial(ui, CYCLES, "Cycles", s.cycles, 1, 10, DEFAULT_CYCLES, size, "");
-  _dial(ui, PHASE, "Phase", s.rotation, 0, 359, 0, size, "°");
+  _dial(ui, PHASE, "Phase", s.rotation, 0, 359, DEFAULT_ROTATION, size, "°");
 }
 
 static void _last_dials(Ui ui, float size) {
   MapSettings *s = mandelbrot_footer_state();
-  _dial(ui, SATURATION, "Saturation", s.saturation, 0, 200, 100, size, "%");
-  _dial(ui, CONTRAST, "Contrast", s.contrast, 0, 200, 100, size, "%");
-  _dial(ui, BRIGHTNESS, "Brightness", s.brightness, 0, 200, 100, size, "%");
+  _dial(ui, SATURATION, "Saturation", s.saturation, 0, 200, DEFAULT_SATURATION, size, "%");
+  _dial(ui, CONTRAST, "Contrast", s.contrast, 0, 200, DEFAULT_CONTRAST, size, "%");
+  _dial(ui, BRIGHTNESS, "Brightness", s.brightness, 0, 200, DEFAULT_BRIGHTNESS, size, "%");
 }
 
 static void _actions(Ui ui) {

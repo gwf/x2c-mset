@@ -9,7 +9,7 @@ const {chromium} = require('playwright');
 
 const output = path.resolve('builds/viewer');
 const prefix = '/demos/mset/';
-const types = {'.js':'text/javascript','.html':'text/html','.wasm':'application/wasm'};
+const types = {'.js':'text/javascript','.html':'text/html','.wasm':'application/wasm','.json':'application/json'};
 const server = createServer(async (request, response) => {
   const url = new URL(request.url, 'http://localhost');
   if (url.pathname===prefix+'host.html') {
@@ -60,6 +60,35 @@ async function pixelHash(frame) {
       window.open = url => {window.compose = String(url); return null;};
     });
     const page = await ctx.newPage();
+    // Open the embed without a fragment. Odd dimensions exercise half-pixel grid rounding.
+    await page.goto(root+'?test');
+    const home = page.frames().find(frame => frame.parentFrame());
+    await home.waitForFunction(() => window.mandelbrotControls);
+    await page.locator('iframe').evaluate(frame => {frame.style.width = '323px'; frame.style.height = '243px';});
+    await home.waitForFunction(() => document.querySelector('canvas').width === 321 && performance.getEntriesByName('still-done').length);
+    const preset = '1740915533,0,3,3,67,144,118';
+    const homeState = await home.evaluate(async () => {
+      document.getElementById('copy-link').click();
+      const canvas = document.querySelector('canvas');
+      return {link: window.copied, camera: mandelbrotPalette.diagnostics().camera,
+        scale: Math.max(4 / canvas.width, 3 / canvas.height), filter: canvas.style.filter,
+        depth: document.querySelector('.zoom-slider').valueAsNumber};
+    });
+    assert.equal(new URL(homeState.link).hash, '#view=-0.5,0,1&palette=' + preset);
+    assert.equal(homeState.camera.scale, homeState.scale);
+    assert.equal(homeState.depth, 0);
+    assert.equal(homeState.filter, 'saturate(67%) brightness(118%)');
+    assert.deepEqual(await home.evaluate(() => mandelbrotPalette.diagnostics().palette),
+      {seed:1740915533, phase:0, stops:3, cycles:3, contrast:144});
+    await home.waitForTimeout(650);
+    const homePixels = await home.evaluate(() => {
+      const canvas = document.querySelector('canvas');
+      const ctx = new OffscreenCanvas(canvas.width, canvas.height).getContext('2d');
+      ctx.filter = canvas.style.filter;
+      ctx.drawImage(canvas, 0, 0);
+      return Array.from(ctx.getImageData(0, 0, canvas.width, canvas.height).data);
+    });
+    assert.deepEqual(Buffer.from(homePixels), await fs.readFile('builds/checks/home.rgba'), 'default home pixels');
     await page.goto(root+'still.html?page&test#view=-0.738,0.135,16&palette=42,90,6,4,100,100,100');
     await ready(page);
     const expected = await pixelHash(page);
@@ -89,6 +118,7 @@ async function pixelHash(frame) {
         input.value = value; input.dispatchEvent(new Event('input'));
       }
     });
+    assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('palette'), '42,90,6,4,50,100,120');
     const pending = page.waitForEvent('download');
     await page.locator('#download-image').press('Enter');
     const download = await pending;

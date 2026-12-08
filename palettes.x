@@ -6,7 +6,8 @@ typedef struct MapSettings {
   unsigned seed, rotation, stops, saturation, contrast, brightness, index, cycles;
 } MapSettings;
 
-enum { DEFAULT_STOPS = 4, DEFAULT_CYCLES = 3, MAX_STOPS = 24 };
+#include "builds/palette-defaults.x"
+enum { MAX_STOPS = 24 };
 
 typedef struct ColorRamp {
   cui_color colors[MAX_STOPS];

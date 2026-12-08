@@ -28,8 +28,7 @@ int main(void) {
   ui.set_theme(CUI_THEME_DARK);
   Explorer viewer = {
     .ui = ui, .window = cui_app_native_window(app),
-    .real = round(-.552269972639047 * 0x1p35) / 0x1p35,
-    .imaginary = round(.472756529840722 * 0x1p35) / 0x1p35,
+    .real = -.5, .zoom = 1, .deep_real = -.5, .deep_zoom = 1,
   };
   if (!_apply_palette(viewer)) return 1;
   void *pinch = mset_install_pinch(viewer.window, _pinch_at, &viewer);
@@ -53,7 +52,6 @@ static bool _draw_frame(Explorer &e) {
   if (w < 1 || h < 1) return true;
 
   double home = home_scale(w, h);
-  if (!e.zoom) e.zoom = home * 0x1p35 * e.density;
   _advance_flight(e, now);
   if (!_update_camera(e, w, h, home)) return false;
   _sample_frame(e, now);
@@ -77,10 +75,10 @@ static bool _update_camera(Explorer &e, int w, int h, double home) {
     }
     e.upload = true;
   }
+  e.zoom = home / next.scale;
   e.real = (next.left + w * .5) * next.scale;
   e.imaginary = -(next.top + h * .5) * next.scale;
-  e.zoom = home / next.scale;
-  if (e.zoom >= e.deep_zoom && !e.flight_to) {
+  if (e.zoom > 1 && e.zoom >= e.deep_zoom && !e.flight_to) {
     e.deep_zoom = e.zoom;
     e.deep_real = e.real;
     e.deep_imaginary = e.imaginary;
@@ -121,7 +119,7 @@ static void _draw_controls(Explorer &e, cui_vec2 size, double max_zoom) {
   bool show = (e.inside && e.pointer.y >= size.y - 58) || (footer_popup() & PALETTE_OPEN) || e.keyboard_controls;
   double change = fmin(1, cui_delta_time(ui) / .16);
   e.reveal = show ? fmin(1, e.reveal + change) : fmax(0, e.reveal - change);
-  footer_set_view(log(e.zoom) / log(max_zoom), mset_is_fullscreen(e.window), e.zoom <= 1);
+  footer_set_view(log(e.zoom) / log(max_zoom), mset_is_fullscreen(e.window), e.zoom == 1 && e.deep_zoom > 1);
   ui.box (dir: stack, width: fill, height: fill, pad: 0) {
     ui.canvas("fractal", fill, fill, _paint, &e, 0);
     footer_draw(ui, size, e.reveal, e.ramp);
@@ -267,7 +265,7 @@ static void _share(Explorer &e, unsigned events) {
   MapSettings *s = mandelbrot_footer_state();
   char fragment[320];
   snprintf(fragment, sizeof fragment, "view=%.17g,%.17g,%.17g&palette=%u,%u,%u,%u,%u,%u,%u",
-           e.real, e.imaginary, e.zoom, s.seed, s.rotation, s.stops, s.cycles, s.saturation,
+           e.zoom == 1 ? -.5 : e.real, e.zoom == 1 ? 0 : e.imaginary, e.zoom, s.seed, s.rotation, s.stops, s.cycles, s.saturation,
            s.contrast, s.brightness);
   if (events & (1u << COPY_LINK)) mset_copy_view(fragment, false);
   if (events & (1u << COPY_EMBED)) mset_copy_view(fragment, true);

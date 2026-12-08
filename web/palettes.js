@@ -1,7 +1,6 @@
 // Match the palette size limits in palettes.x.
 export const minStopCount = 2;
 export const maxStopCount = 24;
-export const defaultStopCount = 4;
 const minColorDistance = .05;
 const maxNeighborDistance = .15;
 let fullPalette;

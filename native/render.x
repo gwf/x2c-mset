@@ -76,6 +76,7 @@ static void _color_samples(cui_color *pixels, const float *samples, int count,
   // The browser applies saturate() to 8-bit channels before its brightness table.
   // Keep luma in thousandths so half-channel values round consistently.
   int saturation = s.saturation;
+  float brightness = s.brightness / 100.f;
   for (int i = 0; i < count; i++) {
     unsigned char *rgb = (unsigned char *)&pixels[i];
     int luma = 213 * rgb[0] + 715 * rgb[1] + 72 * rgb[2];
@@ -83,7 +84,7 @@ static void _color_samples(cui_color *pixels, const float *samples, int count,
       int mixed = luma * (100 - saturation) + 1000 * rgb[k] * saturation;
       int channel = (mixed + 50000) / 100000;
       channel = fmin(255, fmax(0, channel));
-      rgb[k] = fmin(255, channel * s.brightness / 100);
+      rgb[k] = fminf(255, channel * brightness);
     }
   }
 }

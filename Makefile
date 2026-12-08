@@ -14,14 +14,20 @@ STILL_OUTPUT ?= builds/viewer
 PORT ?= 4416
 X2C := $(X2C_HOME)/bin/x2c
 .DEFAULT_GOAL := build
-SOURCES := mandelbrot.x palettes.x
-ASSETS := still-embed.html still.html still.js still-worker.js palette-images.js footer.js palettes.js PALETTE-LICENSES.txt
+PRESET := builds/palette-defaults.x
+SOURCES := mandelbrot.x palettes.x $(PRESET)
+ASSETS := default-palette.json still-embed.html still.html still.js still-worker.js palette-images.js footer.js palettes.js PALETTE-LICENSES.txt
 LIB := builds/obj/wasm/libmandelbrot.a
 FLAGS := -O2 --no-entry $(LIB) "$(WASM_RUNTIME)" -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=1 -sEXPORT_ES6=1
 SAMPLER := _malloc,_free,_mandelbrot_checkpoint_region,_mandelbrot_strided_region,_mandelbrot_selected_region,_colorize_cyclic
 
 .PHONY: build web web-build serve force-link
 force-link:
+
+$(PRESET): web/default-palette.json tools/palette-constants.py
+	mkdir -p "$(@D)"
+	python3 tools/palette-constants.py "$<" "$@"
+
 build: native web-build
 web-build: $(addprefix $(STILL_OUTPUT)/,$(ASSETS)) $(STILL_OUTPUT)/index.html $(STILL_OUTPUT)/footer-ui.wasm $(STILL_OUTPUT)/sampler.wasm
 
@@ -55,12 +61,12 @@ FOOTER_UI_EXPORTS := _footer_init,_footer_frame,_footer_pointer,_footer_key,_foo
 ifeq ($(wildcard $(STILL_OUTPUT)/footer-ui.js),)
 $(STILL_OUTPUT)/footer-ui.wasm: force-link
 endif
-$(STILL_OUTPUT)/footer-ui.wasm: web/footer-bridge.x footer-ui.x footer.x palettes.x web/footer-host.c web/wasm-cc Makefile $(WASM_RUNTIME) $(X2C) $(WASM_PACKAGES)/x2cui/wasm/lib/libx2cui.a $(WASM_PACKAGES)/x2cui/wasm/lib/libcui.a
+$(STILL_OUTPUT)/footer-ui.wasm: web/footer-bridge.x footer-ui.x footer.x palettes.x $(PRESET) web/footer-host.c web/wasm-cc Makefile $(WASM_RUNTIME) $(X2C) $(WASM_PACKAGES)/x2cui/wasm/lib/libx2cui.a $(WASM_PACKAGES)/x2cui/wasm/lib/libcui.a
 	mkdir -p "$(STILL_OUTPUT)" "builds/obj/wasm/footer-ui"
 	"$(X2C)" build --kind static-library -O2 \
 	  --package-dir "$(WASM_PACKAGES)" --cc "$(WASM_CC)" --ar emar --meta-cc cc \
 	  -I "$(WASM_CUI_INCLUDE)" --c-include-dir "$(WASM_CUI_INCLUDE)" \
-	  --build-dir "builds/obj/wasm/footer-ui" --output "builds/obj/wasm/libfooter-ui.a" web/footer-bridge.x footer-ui.x footer.x palettes.x
+	  --build-dir "builds/obj/wasm/footer-ui" --output "builds/obj/wasm/libfooter-ui.a" web/footer-bridge.x footer-ui.x footer.x palettes.x $(PRESET)
 	"$(WASM_CC)" -O2 --no-entry -I "$(WASM_CUI_INCLUDE)" web/footer-host.c "builds/obj/wasm/libfooter-ui.a" \
 	  "$(WASM_PACKAGES)/x2cui/wasm/lib/libx2cui.a" "$(WASM_PACKAGES)/x2cui/wasm/lib/libcui.a" "$(WASM_RUNTIME)" \
 	  -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web -sMAX_WEBGL_VERSION=2 \
@@ -69,11 +75,11 @@ $(STILL_OUTPUT)/footer-ui.wasm: web/footer-bridge.x footer-ui.x footer.x palette
 
 NATIVE_CUI := $(X2C_HOME)/packages/x2cui/native/include
 .PHONY: footer-shots check-footer-shots
-footer-shots:
+footer-shots: $(PRESET)
 	mkdir -p builds/footer-shots
 	"$(X2C)" build --package-dir "$(WASM_PACKAGES)" \
 	  -I "$(NATIVE_CUI)" --c-include-dir "$(NATIVE_CUI)" --build-dir builds/obj/footer-shots \
-	  --output builds/footer-shots/render tests/footer-shots.x footer-ui.x footer.x palettes.x
+	  --output builds/footer-shots/render tests/footer-shots.x footer-ui.x footer.x palettes.x $(PRESET)
 	builds/footer-shots/render builds/footer-shots
 
 check-footer-shots: footer-shots
@@ -121,7 +127,7 @@ $(APP)/MacOS/mset: native/main.x $(NATIVE_SOURCES) native/mac.h builds/obj/nativ
 
 .PHONY: check-native
 check-native: builds/checks/native-render
-	"$<" builds/checks/native.rgba builds/checks/native-filtered.rgba
+	"$<" builds/checks/native.rgba builds/checks/native-filtered.rgba builds/checks/home.rgba
 
 builds/checks/native-render: tests/native-render.x $(RENDER_SOURCES) builds/obj/native/mac.o Makefile
 	mkdir -p "$(@D)"

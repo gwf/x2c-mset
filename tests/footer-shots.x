@@ -4,9 +4,12 @@ import "x2cui" with Offscreen, Ui;
 
 int main(int argc, char **argv) {
   if (argc != 2) return 1;
-  ColorRamp ramp = {.count = DEFAULT_STOPS};
-  for (int i = 0; i < DEFAULT_STOPS; i++) {
-    ramp.positions[i] = (float)i / DEFAULT_STOPS;
+  // Keep the historical screenshots on their original four-stop test palette.
+  MapSettings *settings = mandelbrot_footer_state();
+  *settings = (MapSettings){.stops = 4, .cycles = 3, .saturation = 100, .contrast = 100, .brightness = 100};
+  ColorRamp ramp = {.count = 4};
+  for (int i = 0; i < ramp.count; i++) {
+    ramp.positions[i] = (float)i / ramp.count;
     ramp.colors[i] = (cui_color){(i*53) % 256, (i*23) % 256, 255-i*15, 255};
   }
   const int widths[] = {1094,480,320};
