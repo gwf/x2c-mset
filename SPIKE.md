@@ -341,6 +341,53 @@ At 1536×1024, three alternating 32-tick deep runs measured the time inside the 
 
 The native offscreen input hook and draw loop repeated the same deep path three times per build, after the starting view settled. Across 96 wheel frames, median draw time including the texture upload and offscreen presentation rose from 21.37 to 21.97 ms. The p95 rose from 22.10 to 22.61 ms. This measures draw work on this Mac. It excludes window-server presentation latency.
 
+## Zoom-out sharpness against the separate viewers
+
+The revised shared renderer is `7702967`. The performance and fidelity baseline is `054abc5`, the last commit with separate native and browser renderers. We also ran the frozen web prototype at `ba2033a` and the preceding shared renderer at `d9321f6`. All runs used the same palette at 1536×1024 on an Apple M4 Max running macOS 27.2.1, x2c 0.16.3 and Chrome 158.0.8127.38.
+
+During a small zoom-out, the shared renderer now combines six neighboring samples in each direction when it projects a dense, full-resolution grid. A windowed sinc filter retains contrast in bands several pixels wide and attenuates alternating pixels near the destination sampling limit. The weights sum to one at each subpixel position, including the boundaries. The 60 ms fade still aligns the prior frame to the new camera. Reducing the earlier blur alone increased brief flashes on reversals.
+
+### Fidelity during gestures
+
+Headless Chrome received 32 trusted wheel events after refinement settled. Native used the production input hook, worker pool and draw loop on an offscreen surface. Both hosts took eight steps inward, sixteen outward and eight inward. The limits were 1.124× and 0.890× the starting zoom. We captured one displayed camera per tick with workers running. Native and browser wheel inputs can snap to slightly different coordinates.
+
+At the 349.9-million× scene, the separate and frozen browsers gave the same outward contrast and reversal rate. The old native viewer produced a solid black 256×256 crop at the outward limit. Its zero excursions at the turn reflect that loss of detail.
+
+| Deep scene | Separate web | Frozen web | Previous shared web | Revised shared web | Separate native | Revised shared native |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Contrast at the inward limit | 12.18 | 12.22 | 25.04 | 25.04 | 0.00 | 24.96 |
+| Contrast at the outward limit | 38.94 | 38.94 | 26.83 | 28.23 | 0.00 | 28.32 |
+| One-frame excursions at in→out | 0% | 0% | 0.125% | 0.125% | 0% | 0.260% |
+| One-frame excursions at out→in | 11.380% | 11.380% | 1.028% | 0.807% | 0% | 1.298% |
+| Excursions over the next three frames | 1.326% | 1.326% | 0.663% | 0.311% | 0% | 0.660% |
+| Outward RGB error against fresh samples | 48.67 | 48.67 | 50.75 | 51.39 | 66.83 | 50.99 |
+
+Contrast measures how much adjacent pixels differ. We averaged absolute differences in each RGB channel over both axes of a 224×224 crop. An excursion counts a world position where a channel rose or fell more than 20 levels relative to both adjacent frames. We aligned 10,404 positions across the three frames before counting. For RGB error, we recomputed a central 160×160 crop at each displayed camera with the full iteration limit. The table gives mean absolute channel error on a 0–255 scale. Every starting crop matched its fresh reference. Both shared viewers restored their original crops byte for byte at the end of the gesture. The separate browsers sometimes published new worker results during a burst, so these live fidelity measurements can vary between runs.
+
+At the 675,030× coastline, outward contrast was 17.28 on the separate browser, 11.55 on the preceding shared build and 12.74 on this revision. Excursions at the outward reversal were 4.143%, 0.029% and 0.038%, respectively. At the 538,425× boundary, contrast was 10.76, 7.66 and 8.41. The revised reversal had five excursions in 10,404 probes there, against four on the previous shared build. At 3,169×, native outward RGB error fell from 10.17 on the separate viewer to 2.15 on the shared viewer.
+
+We also replayed a wider wheel gesture in Chrome, reaching 0.747× the starting zoom at the deep scene. Outward contrast was 40.75 on the separate browser, 22.29 on the previous shared browser and 23.77 on the revision. Outward reversal excursions were 21.594%, 0.984% and 0.766% over the same 6,400 positions within that gesture. The narrower probe region kept all positions visible through the wider motion. Outward RGB error on that path was 48.91 on the separate browser, 51.85 on the preceding shared browser and 51.69 on this revision.
+
+### Gesture performance
+
+Chrome received 48 wheel events over 800 ms on the 5.12× to 40.94× boundary path. Each reversal changed direction after input 24. We used Chrome presentation traces and ran each viewer three times, alternating their order. The table gives the median of the three per-run measurements, in milliseconds. Dispatch latency starts when Chrome dispatches the wheel event. Presentation gap measures the interval between successive presented camera changes.
+
+| Gesture | Separate dispatch to presentation, median | Shared dispatch to presentation, median | Separate presentation gap, p95 | Shared presentation gap, p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Out | 2.24 | 16.44 | 18.75 | 18.54 |
+| In | 1.24 | 9.02 | 18.47 | 18.34 |
+| Out→in | 1.83 | 16.64 | 18.87 | 18.67 |
+| In→out | 1.10 | 9.53 | 18.36 | 19.05 |
+
+Native timing used the same 32-tick path as the fidelity replay. Each trial started from a fully rendered view. Each input produced one draw. We timed the production frame function, texture upload and offscreen presentation, with pixel capture disabled. Each row covers 96 draws per build. These timings exclude AppKit and WindowServer latency.
+
+| Native starting view | Separate median, ms | Shared median, ms | Separate p95, ms | Shared p95, ms |
+| --- | ---: | ---: | ---: | ---: |
+| 3,169× | 22.59 | 22.67 | 23.18 | 24.94 |
+| 349.9 million× | 26.84 | 23.02 | 27.17 | 25.92 |
+
+The extra filter initially pushed the Chrome out→in p95 presentation gap above 40 ms. Inspection of generated C showed volatile loop counters in the per-pixel work under deferred cleanup. Releasing row buffers explicitly allowed the compiler to optimize those loops. The new regression checks four-pixel bands, alternating pixels, and constant color channels. A second fixture compares full native and Wasm frames on zoom-out and reversal. Exterior-border tests withheld worker replies during pan, zoom-out and both reversals. They found zero black border pixels across 185 changed Chrome frames and 93 native frames.
+
 ## Remaining differences
 
 The original browser scatters individual high-contrast pixels across 16 waves and refines its offscreen margin. The shared renderer samples wide surroundings during visible refinement and prepares two additional offscreen margins after the visible pixels are complete. The order of refinement and the fade during a reversal still differ. Long interactive sessions, memory pressure, and other browsers remain unverified.
