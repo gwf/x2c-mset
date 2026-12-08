@@ -147,6 +147,54 @@ The table gives the median of the per-run p95 gaps between changed-camera frames
 
 With worker results held after the initial view settled, the four-pixel perimeter contained zero black pixels on the exterior pan, outward zoom and both reversal paths. We checked 184 changed-camera frames in Chrome and 192 native display buffers submitted to the texture. This check distinguishes missing edge coverage from legitimate black pixels inside the Mandelbrot set.
 
+## Deep zoom and moving pixels at `47667db`
+
+At (−0.5484206059584551, 0.562676750934939), the center escapes after about 30,319 iterations. The previous backdrop stopped after 2,048 iterations and colored unresolved samples black. During a zoom, the projector exposed those colors wherever finer samples did not cover the new view. A short pass could also discard a usable preview even if none of its orbits had finished.
+
+The backdrop now keeps the inexpensive samples it can resolve. It evaluates up to 96 difficult samples at the full 65,536-iteration limit. If more need evaluation, it increases the grid spacing and finishes the smaller grid. Adjacent grid colors contribute to the displayed estimate. A pass with no resolved samples keeps the preceding preview. The numerical kernel still computes final pixels at the original resolution.
+
+For magnification, the shared renderer averages two linear samples along each axis. Their separation increases with the size of the source cell on screen. Aligned exact pixels are copied directly. For a fresh view, the renderer paints the finest opaque source first and fills its uncovered margins. It blends contiguous opaque spans a row at a time.
+
+### Black flash checks
+
+The browser replay used a 1536×1024 canvas, the reported palette, and 12 inputs per gesture. It panned, zoomed inward and outward, and reversed in each direction. Each canvas submission contributed 77 probe positions, including 32 on its perimeter. For black probes, a separate escape calculation checked whether the point escaped within the detail limit.
+
+| Browser scene | Worker results | Previous false-black probes / submissions | Revised false-black probes / submissions |
+| --- | --- | ---: | ---: |
+| Reported 469,803,902× view | Held from launch | 3,622 / 61 | 0 / 61 |
+| Reported view | Live | 11,260 / 226 | 0 / 224 |
+| Near the double-precision camera limit | Held from launch | 4,697 / 61 | 0 / 61 |
+| Near the double-precision camera limit | Live | 1,608 / 243 | 0 / 231 |
+
+The second scene used (−0.743643887037151, 0.13182590420533) and requested 10¹⁴×. The camera clamps magnification to the representable grid. A native regression also checks every pixel on a slow-escaping exterior near the cusp, an interrupted zoom before a fine grid completes, and a solid black interior.
+
+### Gesture comparison
+
+The values below are the median of three per-run p95 gaps between changed-camera frames, in milliseconds. Each run delivered 48 inputs over 800 ms on the previously measured 5.12× to 40.94× boundary path. Chrome used trusted drag and wheel events. Native ran the real input hook, worker pool and software drawing loop offscreen. Its intervals include software presentation. AppKit window latency was not remeasured.
+
+| Viewer | Pan | Outward | Inward | Out then in | In then out |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Frozen browser, ba2033a | 17.3 | 17.6 | 17.2 | 21.4 | 17.7 |
+| Previous browser, 228afe6 | 17.0 | 21.7 | 18.2 | 18.3 | 17.5 |
+| Revised browser | 17.3 | 21.5 | 21.4 | 18.4 | 20.9 |
+| Previous native offscreen, 228afe6 | 20.1 | 26.5 | 23.2 | 23.3 | 23.5 |
+| Revised native offscreen | 18.8 | 21.5 | 21.2 | 21.6 | 21.3 |
+
+Native p95 gaps fell in each direction. In Chrome, inward zoom and the inward-then-outward reversal slowed compared with the previous spike. We also replayed each wheel gesture twice at the reported deep location, starting 550 ms after the first coarse pass. With live workers, the two inward p95 readings were 21.2 and 21.8 ms on the revised viewer, and 17.7 and 17.4 ms on the frozen viewer.
+
+The following counts are mean one-frame outliers per 384×384 crop. Each candidate differed from its four neighbors and lacked the corresponding feature in a settled render. We tracked the world coordinate into both adjacent frames. Pixel readback ran separately from timing.
+
+| Viewer | Outward | Inward | Out then in | In then out |
+| --- | ---: | ---: | ---: | ---: |
+| Frozen browser | 157.6 | 1.0 | 78.5 | 17.6 |
+| Revised browser | 21.6 | 0.4 | 27.2 | 8.2 |
+| Previous native offscreen | 21.4 | 8.0 | 25.6 | 25.6 |
+| Revised native offscreen | 21.7 | 2.1 | 26.8 | 6.1 |
+
+The smoother moving image costs some fine contrast. Across 12 inward camera positions, mean absolute RGB error rose from 2.97 to 3.15 in Chrome and from 2.97 to 3.15 on native, on a 0–255 scale. The frozen viewer measured 3.40. Settled RGBA and the matched native/Wasm motion fixture are checked separately by `make check-spike`.
+
+On the reported view, an offscreen native replay with worker results held also checked the probe coordinates. The previous renderer produced 9,924 false-black probes in 149 changed-camera frames. The revised renderer produced 0 in 212. The slow-escaping cusp fixture checked every pixel across 206 full-resolution native frames.
+
 ## Remaining differences
 
 The original browser scatters individual high-contrast pixels across 16 waves and refines its offscreen margin. The shared renderer prioritizes tiles and uses a coarse interpolated margin. The order of refinement and the fade during a reversal still differ. Long interactive sessions, memory pressure, and other browsers remain unverified.
