@@ -27,6 +27,8 @@ async function replay(browser, url, kind, edges) {
       await route.fulfill({response, body});
     });
     const pan = kind === 'pan';
+    const outward = kind === 'out' || kind === 'out-in';
+    const reversing = kind === 'in-out' || kind === 'out-in';
     if (edges) await page.addInitScript(() => {
       window.Worker = class extends Worker {
         constructor(...args) {
@@ -35,12 +37,13 @@ async function replay(browser, url, kind, edges) {
         }
       };
     });
-    const start = pan || edges ? [-1.6, .8, 32] : [...boundary, kind === 'out' ? baselineZoom : baselineZoom / 8];
+    const start = pan || edges ? [-1.6, .8, 32] : [...boundary, outward ? baselineZoom : baselineZoom / 8];
     url.searchParams.set('page', '');
     url.hash = 'view=' + start + '&palette=' + palette;
     await page.goto(String(url));
     await page.waitForFunction(name => window.readCamera?.() && performance.getEntriesByName(name + '-done').length, script);
     await page.waitForTimeout(550);
+    const origin = await page.evaluate(() => readCamera());
     const canvas = await page.locator('canvas').first().evaluate(c => [c.width, c.height]);
     assert.deepEqual(canvas, [1536, 1024]);
     await page.evaluate(edges => {
@@ -81,8 +84,9 @@ async function replay(browser, url, kind, edges) {
     const begin = performance.now(), events = [];
     for (let i = 1; i <= 48; i++) {
       await delay(Math.max(0, begin + i * 1000 / 60 - performance.now()));
+      const sign = (outward ? 1 : -1) * (reversing && i > 24 ? -1 : 1);
       events.push(mouse(pan ? {type: 'mouseMoved', x: x + 11*i, button: 'left', buttons: 1} :
-        {type: 'mouseWheel', deltaX: 0, deltaY: (kind === 'out' ? 1 : -1) * 600*Math.LN2 / (48*Math.log(1.2))}));
+        {type: 'mouseWheel', deltaX: 0, deltaY: sign * 600*Math.LN2 / (48*Math.log(1.2))}));
     }
     await Promise.all(events);
     if (pan) await mouse({type: 'mouseReleased', x: x + 528, button: 'left', clickCount: 1});
@@ -91,7 +95,12 @@ async function replay(browser, url, kind, edges) {
     if (edges) assert.equal(black, 0, "uncolored pixel in the exterior border");
     assert.ok(inputStart !== null && trace.length > 1);
     const [,real,imaginary,zoom] = trace.at(-1);
-    const end = pan ? [-1.6966552734375,.79998779296875,32] :
+    if (reversing) {
+      const zooms = trace.map(row => row[3]);
+      assert.ok(outward ? Math.min(...zooms) < origin[2]/2.5 : Math.max(...zooms) > origin[2]*2.5,
+        'gesture did not reach the turn');
+    }
+    const end = reversing ? origin : pan ? [-1.6966552734375,.79998779296875,32] :
       edges ? [-1.599609375, .7998046875, 4] :
       kind === 'out' ? [-.5192642249263757,.47632616884095325,baselineZoom/8] :
         [-.5192642249263757,.47689867625542554,baselineZoom];
@@ -113,7 +122,7 @@ async function replay(browser, url, kind, edges) {
   assert.ok(urls.length, 'Supply one or more local viewer URLs');
   const browser = await chromium.launch({channel: 'chrome'});
   try {
-    for (const url of urls) for (const kind of (edges ? ['pan','out'] : ['pan','out','in'])) {
+    for (const url of urls) for (const kind of (edges ? ['pan','out','out-in','in-out'] : ['pan','out','in','out-in','in-out'])) {
       await replay(browser, new URL(url), kind, edges);
     }
   } finally { await browser.close(); }

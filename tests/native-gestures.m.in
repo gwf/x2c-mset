@@ -1,5 +1,8 @@
 // Inject only into the benchmark window. The normal Cocoa responders translate
 // these AppKit events into x2cui input, including its pixel-scroll normalization.
+static int inputs_finished;
+int test_inputs_finished(void) { return inputs_finished; }
+
 void test_inputs(void *window, int mode) {
     NSWindow *owner = (__bridge NSWindow *)window;
     owner.ignoresMouseEvents = YES;
@@ -12,6 +15,11 @@ void test_inputs(void *window, int mode) {
     NSView *view = owner.contentView;
     NSInteger windowNumber = owner.windowNumber;
     NSPoint origin = [view convertPoint:NSMakePoint(mode ? 384 : 115, 256) toView:nil];
+    // AppKit can send a leave when the physical pointer is outside this test
+    // window. Supply the gesture's pointer position with every scroll event.
+    NSEvent *anchor = [NSEvent mouseEventWithType:NSEventTypeMouseMoved location:origin
+        modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:windowNumber
+        context:nil eventNumber:0 clickCount:0 pressure:0];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         double start = NSProcessInfo.processInfo.systemUptime + .15;
         for (int i = -1; i <= 49; i++) { @autoreleasepool {
@@ -19,12 +27,17 @@ void test_inputs(void *window, int mode) {
             if (wait > 0) [NSThread sleepForTimeInterval:wait];
             if (mode && i >= 0) {
                 if (i == 0 || i == 49) continue;
-                int dy = mode == 1 ? -11 : 11;
+                bool outward = mode == 1 || mode == 3;
+                if (mode >= 3 && i > 24) outward = !outward;
+                int dy = outward ? -11 : 11;
                 CGEventRef wheel = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, dy);
                 CGEventSetDoubleValueField(wheel, kCGScrollWheelEventPointDeltaAxis1, dy);
                 NSEvent *event = [NSEvent eventWithCGEvent:wheel];
                 CFRelease(wheel);
-                dispatch_async(dispatch_get_main_queue(), ^{ [view scrollWheel:event]; });
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [view mouseMoved:anchor];
+                    [view scrollWheel:event];
+                });
                 continue;
             }
             NSPoint point = origin;
@@ -45,5 +58,6 @@ void test_inputs(void *window, int mode) {
                 }
             });
         }}
+        dispatch_async(dispatch_get_main_queue(), ^{ inputs_finished = 1; });
     });
 }

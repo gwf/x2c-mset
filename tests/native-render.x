@@ -84,6 +84,25 @@ static void _check_minification(void) {
     _require(result[i].r == 128 && result[i].a == 255, "fine stripes aliased when zooming out");
 }
 
+static void _check_magnification(void) {
+  Camera src = {.width = 8, .height = 4, .scale = 1};
+  cui_color stripes[32], result[12] = {0};
+  for (int i = 0; i < 32; i++) stripes[i] = i % 2 ? CUI_RGB(0xffffff) : CUI_RGB(0);
+  SampleImage image = {.camera = src, .step = 1, .colors = stripes};
+  Camera dst = {.width = 6, .height = 2, .left = 2, .top = 2, .scale = .5};
+  Raster r = {.display = result, .flight = {.current = image}};
+  r.paint_flight(dst);
+  // At 2x, integrate each peak and trough. The midpoints retain their mean.
+  int expected[] = {191, 128, 64, 128, 191, 128};
+  for (int i = 0; i < 12; i++)
+    _require(result[i].r == expected[i % 6] && result[i].a == 255, "magnified stripe flickered");
+  dst.scale = 1;
+  dst.left = dst.top = 0;
+  r.paint_flight(dst);
+  for (int i = 0; i < 12; i++)
+    _require(result[i].r == (i % 2 ? 255 : 0), "aligned stripe lost contrast");
+}
+
 static void _check_reduced_history(const MapSettings &s, const ColorRamp &ramp) {
   Raster r = {0};
   defer r.close();
@@ -208,6 +227,7 @@ int main(int argc, char **argv) {
   _require(ramp.generate(s), "could not generate palette");
   _check_workers(s, ramp);
   _check_minification();
+  _check_magnification();
   _check_reduced_history(s, ramp);
   _check_transitions(s, ramp);
   double scale = home_scale(320, 240) / 16;

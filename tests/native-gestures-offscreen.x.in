@@ -1,0 +1,42 @@
+// Drive the same input hook and draw loop without creating an NSApplication or window.
+int main(void) {
+  Offscreen screen = auto Offscreen.open(768, 512);
+  Ui ui = screen.ui();
+  ui.set_viewport(768, 512, 2);
+  ui.set_theme(CUI_THEME_DARK);
+  Explorer viewer = {.ui = ui, .nav = home_navigation()};
+  if (!_apply_palette(viewer)) return 1;
+  ui.set_input_hook(_viewer_input, &viewer);
+  defer ui.set_input_hook(NULL, NULL);
+  defer viewer.raster.close();
+  defer viewer.workers.close();
+  defer ui.image_destroy(viewer.texture);
+
+  TEST_SETUP
+  int sent = 0;
+  for (;;) {
+    double before = Time.monotonic().total_seconds();
+    while (started && sent < 48 && before >= start + (sent + 1) / 60.) {
+      if (!sent) {
+        cui_input_mouse_move(ui, mode ? 384 : 115, 256);
+        if (!mode) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+      }
+      sent++;
+      if (mode) {
+        bool outward = mode == 1 || mode == 3;
+        if (mode >= 3 && sent > 24) outward = !outward;
+        cui_input_scroll(ui, 0, outward ? -.25f : .25f);
+      } else {
+        cui_input_mouse_move(ui, 115 + 11 * sent, 256);
+        if (sent == 48) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+      }
+    }
+    screen.begin();
+    if (!_draw_frame(viewer)) return 1;
+    screen.end();
+    TEST_MEASURE
+    double delay = 1. / 60 - (Time.monotonic().total_seconds() - before);
+    if (delay > 0) usleep((unsigned)(delay * 1000000));
+  }
+  return 0;
+}

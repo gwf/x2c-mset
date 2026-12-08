@@ -104,6 +104,7 @@ typedef struct SampleImage {
   int step;
   float *samples;
   cui_color *colors, *mips;
+  bool sparse;
 } SampleImage;
 
 void SampleImage.close(SampleImage &image) {
@@ -119,11 +120,15 @@ void SampleImage.recolor(SampleImage &image, const MapSettings &s, const ColorRa
   if (!image.samples) return;
   int cols = (image.camera.width + image.step - 1) / image.step;
   int rows = (image.camera.height + image.step - 1) / image.step;
+  image.sparse = false;
   for (int i = 0; i < cols * rows;) {
     int start = i;
     while (i < cols * rows && !isnan(image.samples[i])) i++;
     if (i > start) _color_samples(image.colors + start, image.samples + start, i - start, s, ramp);
-    if (i < cols * rows) image.colors[i++] = (cui_color){0};
+    if (i < cols * rows) {
+      image.colors[i++] = (cui_color){0};
+      image.sparse = true;
+    }
   }
 }
 // Sample the surroundings before a gesture exposes them. Adjacent cameras
@@ -314,8 +319,20 @@ static cui_color _area_color(const cui_color *pixels, int pitch, Footprint x, Fo
 // Up to three source cells contribute after selecting a reduced level.
 typedef struct Taps { int a, b, c, wa, wc; } Taps;
 
-static Taps _taps(double at, double width, int count) {
+static Taps _taps(double at, double width, int count, double aperture) {
   at = fmax(0, fmin(count - 1, at));
+  if (aperture > 0) {
+    // Integrate linear reconstruction over a source-space interval. As the
+    // interval crosses a sample center, the two triangular end areas vary
+    // continuously. Zero aperture recovers ordinary linear interpolation.
+    int center = (int)(at + .5);
+    double t = at - center, half = aperture * .5;
+    double left = fmax(0, half - t), right = fmax(0, half + t);
+    double wa = t <= -half ? -t : left * left / (2 * aperture);
+    double wc = t >= half ? t : right * right / (2 * aperture);
+    return (Taps){center - (center > 0), center, center + (center + 1 < count),
+                  (int)(256 * wa + .5), (int)(256 * wc + .5)};
+  }
   if (width <= 1) {
     int a = (int)at, c = a + (a + 1 < count);
     int wc = (int)((at - a) * 256 + .5);
@@ -336,15 +353,15 @@ static cui_color _weighted(cui_color a, cui_color b, cui_color c, int wa, int wc
                      (a.b*wa + b.b*wb + c.b*wc + 128) >> 8, a.a & b.a & c.a};
 }
 
-static void _resample_rows(cui_color *pixels, unsigned char *spacing, int pitch, int quality,
+static void _resample_rows(cui_color *pixels, unsigned char *spacing, int pitch, int quality, bool sparse,
                            const cui_color *source, int cols, int rows, int w, int h,
-                           double x0, double y0, double width) {
+                           double x0, double y0, double width, double aperture) {
   Taps *horizontal = malloc((size_t)w * sizeof *horizontal);
   cui_color *lines = malloc(3 * (size_t)w * sizeof *lines);
   defer free(horizontal);
   defer free(lines);
   if (!lines || !horizontal) return;
-  for (int x = 0; x < w; x++) horizontal[x] = _taps(x0 + x * width, width, cols);
+  for (int x = 0; x < w; x++) horizontal[x] = _taps(x0 + x * width, width, cols, aperture);
   int saved[3] = {-1, -1, -1};
   for (int y = 0; y < h; y++) {
     size_t start = (size_t)y * pitch;
@@ -352,7 +369,7 @@ static void _resample_rows(cui_color *pixels, unsigned char *spacing, int pitch,
     int left = 0;
     if (quality_row) while (left < w && quality_row[left] < quality) left++;
     if (left == w) continue;
-    Taps t = _taps(y0 + y * width, width, rows);
+    Taps t = _taps(y0 + y * width, width, rows, aperture);
     for (int row = t.a; row <= t.c; row++) {
       int slot = row % 3;
       if (saved[slot] == row) continue;
@@ -365,12 +382,28 @@ static void _resample_rows(cui_color *pixels, unsigned char *spacing, int pitch,
       }
     }
     const cui_color *a = lines + t.a % 3 * w, *b = lines + t.b % 3 * w, *c = lines + t.c % 3 * w;
-    for (int x = left; x < w; x++) {
-      if (quality_row && quality_row[x] < quality) continue;
-      cui_color color = _weighted(a[x], b[x], c[x], t.wa, t.wc);
-      if (!color.a) continue;
-      pixels[start + x] = color;
-      if (quality_row) quality_row[x] = quality;
+    // Blend continuous spans of opaque samples without branching on each
+    // output pixel. Sparse previews must preserve the pixels below their holes.
+    for (int x = left; x < w;) {
+      int end = w;
+      if (quality_row) {
+        while (x < w && quality_row[x] < quality) x++;
+        end = x;
+        while (end < w && quality_row[end] >= quality) end++;
+      }
+      if (sparse) {
+        for (; x < end; x++) {
+          cui_color color = _weighted(a[x], b[x], c[x], t.wa, t.wc);
+          if (color.a) {
+            pixels[start + x] = color;
+            if (quality_row) quality_row[x] = quality;
+          }
+        }
+      } else {
+        if (quality_row) memset(quality_row + x, quality, end - x);
+        for (; x < end; x++)
+          pixels[start + x] = _weighted(a[x], b[x], c[x], t.wa, t.wc);
+      }
     }
   }
 }
@@ -419,8 +452,11 @@ static void _project_rect(const Camera &c, cui_color *pixels, SampleImage &image
     return;
   }
   if (width <= 2) {
-    _resample_rows(pixels + at, target ? target->spacing + at : NULL, c.width, spacing, colors,
-                   cols, rows, right-left, bottom-top, (x0 + left*ratio)/step, (y0 + top*ratio)/step, width);
+    // Start at zero on the exact grid. Reach a one-sample filter when the
+    // projected pixel width has fallen by one eighth.
+    double aperture = step == 1 && c.scale < src.scale ? fmin(1, 8 * (1 - width)) : 0;
+    _resample_rows(pixels + at, target ? target->spacing + at : NULL, c.width, spacing, image.sparse, colors,
+                   cols, rows, right-left, bottom-top, (x0 + left*ratio)/step, (y0 + top*ratio)/step, width, aperture);
     return;
   }
   // A transient flight or sparse preview can lack reduced levels.
