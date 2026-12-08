@@ -391,15 +391,15 @@ static cui_color _area_color(const cui_color *pixels, int pitch, Footprint x, Fo
 // Up to three source cells contribute after selecting a reduced level.
 typedef struct Taps { int a, b, c, wa, wc; } Taps;
 
-static Taps _taps(double at, double width, int count, double aperture) {
+static Taps _taps(double at, double width, int count, double smoothing) {
   at = fmax(0, fmin(count - 1, at));
-  if (aperture > 0) {
-    // Average two linear samples separated by this fraction of a source
-    // cell. Their screen-space separation grows with the projected cell.
+  if (smoothing > 0) {
+    // Crossfade linear interpolation with the average of two linear samples
+    // half a cell to either side. Both kernels agree midway between centers.
     int center = (int)(at + .5);
-    double t = at - center, half = aperture * .5;
-    double wa = .5 * (fmax(0, -t - half) + fmax(0, -t + half));
-    double wc = .5 * (fmax(0,  t - half) + fmax(0,  t + half));
+    double t = at - center, side = smoothing * (.5 - fabs(t)) * .5;
+    double wa = fmax(0, -t) + side;
+    double wc = fmax(0,  t) + side;
     return (Taps){center - (center > 0), center, center + (center + 1 < count),
                   (int)(256 * wa + .5), (int)(256 * wc + .5)};
   }
@@ -456,13 +456,13 @@ static void _blend_span(cui_color *dest, const cui_color *a, const cui_color *b,
 
 static bool _resample_rows(cui_color *pixels, unsigned char *spacing, int pitch, int quality, const double *sizes, bool sparse, bool fresh,
                            const cui_color *source, int cols, int rows, int w, int h,
-                           double x0, double y0, double width, double aperture) {
+                           double x0, double y0, double width, double smoothing) {
   Taps *horizontal = malloc((size_t)w * sizeof *horizontal);
   cui_color *lines = malloc(3 * (size_t)w * sizeof *lines);
   defer free(horizontal);
   defer free(lines);
   if (!lines || !horizontal) return false;
-  for (int x = 0; x < w; x++) horizontal[x] = _taps(x0 + x * width, width, cols, aperture);
+  for (int x = 0; x < w; x++) horizontal[x] = _taps(x0 + x * width, width, cols, smoothing);
   int saved[3] = {-1, -1, -1};
   double size = sizes ? sizes[quality] : 0;
   for (int y = 0; y < h; y++) {
@@ -472,7 +472,7 @@ static bool _resample_rows(cui_color *pixels, unsigned char *spacing, int pitch,
     int left = 0;
     if (quality_row) while (left < w && sizes[quality_row[left]] < size) left++;
     if (left == w) continue;
-    Taps t = _taps(y0 + y * width, width, rows, aperture);
+    Taps t = _taps(y0 + y * width, width, rows, smoothing);
     for (int row = t.a; row <= t.c; row++) {
       int slot = row % 3;
       if (saved[slot] == row) continue;
@@ -577,12 +577,13 @@ static Bounds _project_rect(const Camera &c, cui_color *pixels, SampleImage &ima
     return painted;
   }
   if (width <= 2) {
-    // Keep the exact grid sharp. Widen the filter on either side of
-    // unit scale so subpixel changes cannot flash a single source sample.
-    // Coarse samples interpolate from center to center, as in the frozen viewer.
-    double aperture = step == 1 ? fmin(1, 8 * fabs(1 - width)) : 0;
+    // Ease in the full-cell filter over a 20% change in source footprint.
+    // Small wheel ticks retain contrast. At larger changes a one-cell stripe
+    // averages to the same value at every phase. Coarse previews stay linear.
+    double deviation = step == 1 ? fmin(1, 5 * fabs(1 - width)) : 0;
+    double smoothing = deviation * deviation * (3 - 2 * deviation);
     if (!_resample_rows(pixels + at, target ? target->spacing + at : NULL, c.width, spacing, target ? target->sample_sizes : NULL, image.sparse, fresh, colors,
-                   cols, rows, right-left, bottom-top, (x0 + left*ratio)/step, (y0 + top*ratio)/step, width, aperture)) return (Bounds){0};
+                   cols, rows, right-left, bottom-top, (x0 + left*ratio)/step, (y0 + top*ratio)/step, width, smoothing)) return (Bounds){0};
     return painted;
   }
   // A transient flight or sparse preview can lack reduced levels.

@@ -295,6 +295,28 @@ The native two-wheel regression projects the original fine grid and the newer gr
 
 A separate headless Chrome replay sent two wheel events at the black boundary near `-0.5468087837409003, 0.5534959793891939`. The control received no new worker results between events. On the previous build, allowing the middle 16-pixel pass to finish changed 12,727 of 14,336 overlap pixels on zoom-in and 12,140 on zoom-out. On the revised build, both crops matched their controls exactly.
 
+## Small zooms from a fully rendered view
+
+The shared renderer previously moved two samples apart until the filter reached its full width at a 12.5% change in source spacing. The revised filter blends linear interpolation with a fixed one-cell filter. It increases the blend smoothly from zero at the original scale to full strength at a 20% change. Both filters use the same three neighboring samples. Returning to the original grid copies the exact colors.
+
+Headless Chrome received 32 wheel ticks on a 1536×1024 canvas. Eight ticks increased zoom by 12.38%, sixteen decreased it to 11.01% below the origin, and eight returned to the start. The first replay held worker results after the starting view finished. Every viewer then projected its original samples through the same cameras. The table shows the deep scene at `-0.6445365216307005, 0.4238504960836727`, starting at 349,897,759×. Contrast is the mean absolute channel difference between adjacent pixels in a 224×224 crop.
+
+| Measurement | Previous shared | Revised shared | Frozen browser |
+| --- | ---: | ---: | ---: |
+| Contrast at rest | 54.77 | 54.77 | 54.77 |
+| Contrast after one inward tick (+1.47%) | 36.17 | 36.13 | 36.48 |
+| Contrast after four inward ticks (+6.01%) | 31.20 | 31.44 | 35.35 |
+| Contrast at the inward limit | 20.96 | 23.97 | 34.46 |
+| Contrast at the outward limit | 22.30 | 26.24 | 38.94 |
+| One-frame excursions at the inward limit | 2.787% | 0.221% | 6.401% |
+| One-frame excursions at the outward limit | 3.422% | 2.634% | 19.329% |
+
+Each excursion counts a world position where a color channel briefly rose or fell by more than 20 levels relative to both adjacent frames. The steady inward and outward rates changed from 2.59% and 3.42% to 1.68% and 3.40%. At the 538,425× boundary, reversal rates fell from 0.077% and 0.135% to 0% and 0.077%. A trial that simply narrowed the old filter restored more contrast but increased reversal flashes.
+
+With live workers, the frozen browser sometimes replaced the projected detail during the burst. In the deep replay its contrast at the inward limit was 11.99 and at the outward limit was 38.94. Its one-frame excursions at the two turns measured 0% and 11.38%. The revised shared crops matched the held-worker replay on all 33 frames in both scenes. Capture cadence and worker scheduling affect this comparison.
+
+The offscreen native frame loop received the same 32 wheel steps in each scene. A separate Chrome replay rounded each wheel delta to native input precision so both hosts reached identical cameras. All 66 captured 256×256 RGBA crops matched byte for byte. The exterior-border checks passed during pan, zoom-out and both reversals.
+
 ## Remaining differences
 
 The original browser scatters individual high-contrast pixels across 16 waves and refines its offscreen margin. The shared renderer samples wide surroundings during visible refinement and prepares two additional offscreen margins after the visible pixels are complete. The order of refinement and the fade during a reversal still differ. Long interactive sessions, memory pressure, and other browsers remain unverified.

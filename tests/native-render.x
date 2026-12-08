@@ -143,6 +143,18 @@ static void _check_magnification(void) {
   // At 2x, the two sample positions average opposite stripes at any phase.
   for (int i = 0; i < 12; i++)
     _require(result[i].r == 128 && result[i].a == 255, "magnified stripe flickered");
+  // At a 6% scale change, keep a dark stripe distinct. At a quarter-cell
+  // offset, damp the same stripe by the same fraction of its linear contrast.
+  for (int direction = -1; direction <= 1; direction += 2) {
+    dst.scale = 1 + direction * .06;
+    dst.left = 2 / dst.scale;
+    r.paint_flight(dst);
+    int center = result[0].r;
+    _require(center >= 20 && center <= 36, "small zoom lost stripe contrast");
+    dst.left = 2.25 / dst.scale;
+    r.paint_flight(dst);
+    _require(abs(2 * result[0].r - center - 128) <= 2, "small zoom filter changed strength between sample centers");
+  }
   dst.scale = 1;
   dst.left = dst.top = 0;
   r.paint_flight(dst);
