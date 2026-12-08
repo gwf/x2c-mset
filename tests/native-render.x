@@ -150,6 +150,46 @@ static void _check_magnification(void) {
     _require(result[i].r == (i % 2 ? 255 : 0), "aligned stripe lost contrast");
 }
 
+// A white cached view on blue coverage makes a hard rectangle measurable.
+static void _check_coverage_edge(const MapSettings &s, const ColorRamp &ramp) {
+  Raster r = {0};
+  defer r.close();
+  Camera c = centered_camera(192, 128, -1.6, .8, home_scale(192, 128) / 32);
+  _require(r.set_view(c, s, ramp), "could not open coverage fixture");
+  _settle(r);
+  for (int i = 0; i < c.width * c.height; i++) r.pixels[i] = CUI_RGB(0xffffff);
+  SampleImage *back = &r.backdrop;
+  int step = back->step;
+  int cols = (back->camera.width + step - 1) / step, rows = (back->camera.height + step - 1) / step;
+  for (int i = 0; i < cols * rows; i++) back->colors[i] = CUI_RGB(0x0000ff);
+  Camera wider = centered_camera(192, 128, -1.6, .8, c.scale * 1.5);
+  _require(r.set_view(wider, s, ramp), "could not expose the cached edge");
+  cui_color *row = r.display + 64 * 192;
+  _require(row[0].b == 255 && !row[0].r && row[96].r == 255, "lost background or central detail");
+  int mixed = 0, last = 0;
+  for (int x = 0; x < 96; x++) {
+    _require(row[x].r >= last && row[x].b == 255, "discontinuous or darkened coverage edge");
+    if (row[x].r && row[x].r < 255) mixed++;
+    last = row[x].r;
+  }
+  _require(mixed >= 4, "cached image had a hard edge");
+}
+
+// A missing red sample contributes zero coverage. Its blue underlay must
+// remain visible through the interpolation without a black fringe.
+static void _check_sparse_edge(void) {
+  Camera src = {.width = 12, .height = 4, .scale = 1};
+  cui_color colors[] = {CUI_RGB(0xff0000), {0}, {0}};
+  SampleImage sparse = {.camera = src, .step = 4, .colors = colors, .sparse = true};
+  cui_color row[12];
+  for (int i = 0; i < 12; i++) row[i] = CUI_RGB(0x0000ff);
+  Camera dst = {.width = 12, .height = 1, .scale = 1};
+  Raster r = {.display = row, .flight = {.current = sparse}};
+  r.paint_flight(dst);
+  _require(row[2].r > 0 && row[2].b > 0 && row[2].r + row[2].b == 255, "missing sample produced a hard edge");
+  _require(!row[10].r && row[10].b == 255, "empty coverage replaced valid color");
+}
+
 static void _check_reduced_history(const MapSettings &s, const ColorRamp &ramp) {
   Raster r = {0};
   defer r.close();
@@ -278,6 +318,8 @@ int main(int argc, char **argv) {
   _check_minification();
   _check_magnification();
   _check_reduced_history(s, ramp);
+  _check_coverage_edge(s, ramp);
+  _check_sparse_edge();
   _check_transitions(s, ramp);
   double scale = home_scale(320, 240) / 16;
   Camera c = centered_camera(320, 240, -.738, .135, scale);

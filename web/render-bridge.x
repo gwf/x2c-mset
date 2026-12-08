@@ -42,6 +42,7 @@ cui_color *view_pixels(void) => raster.display;
 int view_present(double now, double duration) { return raster.present(now, duration); }
 int view_fading(void) => raster.fading;
 int view_step(void) => raster.step;
+int view_covered(void) => raster.covered;
 int view_preview_ready(void) => raster.limit == DETAIL_LIMIT || !raster.step;
 int view_points(void) => (int)raster.points;
 RenderBatch *view_jobs(void) => &batch;

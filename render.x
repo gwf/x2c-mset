@@ -291,7 +291,7 @@ typedef struct Raster {
   unsigned char *exact, *spacing;
   cui_color *pixels, *display;
   double last_frame, last_change;
-  bool dirty, fading, visible, projected;
+  bool dirty, fading, visible, projected, covered;
   MandelbrotOrbit *coarse;
   Tile *tiles;
   SampleImage history[3], preview;
@@ -402,10 +402,17 @@ static Taps _taps(double at, double width, int count, double aperture) {
 }
 
 static cui_color _weighted(cui_color a, cui_color b, cui_color c, int wa, int wc) {
-  int wb = 256 - wa - wc;
-  return (cui_color){(a.r*wa + b.r*wb + c.r*wc + 128) >> 8,
-                     (a.g*wa + b.g*wb + c.g*wc + 128) >> 8,
-                     (a.b*wa + b.b*wb + c.b*wc + 128) >> 8, a.a & b.a & c.a};
+  // Each 16-bit lane holds one channel times its weight. The weights
+  // sum to 256, so rounding cannot carry into the neighboring lane.
+  uint32_t x, y, z;
+  memcpy(&x, &a, sizeof x); memcpy(&y, &b, sizeof y); memcpy(&z, &c, sizeof z);
+  uint32_t mask = 0x00ff00ff, round = 0x00800080, wb = 256 - wa - wc;
+  uint32_t lo = (x & mask) * wa + (y & mask) * wb + (z & mask) * wc + round;
+  uint32_t hi = ((x >> 8) & mask) * wa + ((y >> 8) & mask) * wb + ((z >> 8) & mask) * wc + round;
+  uint32_t packed = ((lo >> 8) & mask) | (hi & ~mask);
+  cui_color result;
+  memcpy(&result, &packed, sizeof result);
+  return result;
 }
 
 // Dense rows have opaque alpha. All four bytes can use the same blend;
@@ -465,7 +472,13 @@ static bool _resample_rows(cui_color *pixels, unsigned char *spacing, int pitch,
         for (; x < end; x++) {
           cui_color color = _weighted(a[x], b[x], c[x], t.wa, t.wc);
           if (color.a) {
-            pixels[start + x] = color;
+            // Missing samples have transparent black RGBA. The filter
+            // already multiplied each channel by its sample coverage.
+            cui_color base = pixels[start + x];
+            int rest = 255 - color.a;
+            pixels[start + x] = (cui_color){color.r + (base.r * rest + 127) / 255,
+                                            color.g + (base.g * rest + 127) / 255,
+                                            color.b + (base.b * rest + 127) / 255, 255};
             if (quality_row) quality_row[x] = quality;
           }
         }
@@ -580,11 +593,40 @@ static void _paint_layers(Raster &r, SampleImage *layers[5], Bounds clip) {
   for (int i = 0; i < 5; i++) _project_rect(r.camera, r.pixels, *layers[i], &r, clip, false);
 }
 
+// Soften a change in sample spacing at the actual edge of a cached image.
+static void _feather(Raster &r, size_t inside, int stride, int available) {
+  int coarse = r.spacing[inside - stride], fine = r.spacing[inside];
+  if (!fine || coarse <= fine || coarse == 255) return;
+  // Spacing is encoded in eighths of an octave around one screen pixel.
+  int octave = (int)fmin(7, fmax(3, (coarse - 128 + 4) / 8));
+  int width = (int)fmin(48, (1 << octave) / 2);
+  cui_color outside = r.pixels[inside - stride];
+  for (int d = 0; d < width && d < available; d++, inside += stride) {
+    if (r.spacing[inside] != fine) break;
+    int t = (d + 1) * 256 / (width + 1);
+    t = t * t * (768 - 2*t) >> 16;
+    r.pixels[inside] = _blend(outside, r.pixels[inside], t, 256);
+  }
+}
+
+static void _feather_bounds(Raster &r, Bounds b, Bounds clip) {
+  int w = r.camera.width, across = (b.right - b.x + 1) / 2, down = (b.bottom - b.y + 1) / 2;
+  for (int y = b.y; y < b.bottom && (b.x > clip.x || b.right < clip.right); y++) {
+    size_t row = (size_t)y * w;
+    if (b.x > clip.x) _feather(r, row + b.x, 1, across);
+    if (b.right < clip.right) _feather(r, row + b.right - 1, -1, across);
+  }
+  for (int x = b.x; x < b.right && (b.y > clip.y || b.bottom < clip.bottom); x++) {
+    if (b.y > clip.y) _feather(r, (size_t)b.y * w + x, w, down);
+    if (b.bottom < clip.bottom) _feather(r, (size_t)(b.bottom - 1) * w + x, -w, down);
+  }
+}
+
 // For a fresh clip, the finest opaque source can be copied without checking
 // the destination at each pixel. Only its exposed margins need other sources.
 static void _paint_sources(Raster &r, Bounds clip, bool fresh) {
   if (clip.x >= clip.right || clip.y >= clip.bottom) return;
-  SampleImage *layers[] = {&r.history[2], &r.history[1], &r.history[0], &r.preview, &r.backdrop};
+  SampleImage *layers[] = {&r.backdrop, &r.history[2], &r.history[1], &r.history[0], &r.preview};
   if (!fresh) { _paint_layers(r, layers, clip); return; }
   SampleImage *best = NULL;
   int finest = 255;
@@ -600,6 +642,11 @@ static void _paint_sources(Raster &r, Bounds clip, bool fresh) {
       _paint_layers(r, layers, (Bounds){clip.x, box.y, box.x, box.bottom});
       _paint_layers(r, layers, (Bounds){box.right, box.y, clip.right, box.bottom});
       _paint_layers(r, layers, (Bounds){clip.x, box.bottom, clip.right, clip.bottom});
+      _feather_bounds(r, box, clip);
+      // A dense source at four screen pixels per sample or finer can
+      // carry the next wheel tick without a fresh round of worker jobs.
+      if (finest <= 144 && !box.x && !box.y && box.right == r.camera.width && box.bottom == r.camera.height)
+        r.covered = true;
       return;
     }
   }
@@ -659,18 +706,36 @@ bool Raster.set_view(Raster &r, Camera view, const MapSettings &s, const ColorRa
   SampleImage *hit = NULL;
   for (int i = 0; i < 3; i++)
     if (r.history[i].samples && r.history[i].camera.same_view(view)) hit = &r.history[i];
-  if (!hit) next.pixels = calloc(count, sizeof *next.pixels);
-  next.display = malloc(count * sizeof *next.display);
-  if (!hit) next.samples = calloc(count, sizeof *next.samples);
-  next.exact = calloc(count, 1);
-  next.spacing = malloc(count);
+  bool aligned = _aligned(old, view);
+  // Unaligned motion has no exact overlap. Reuse the incomplete frame
+  // after the new allocations succeed. Its samples stay invalid until accepted.
+  bool reuse = !hit && r.step && !aligned && w == old.width && h == old.height;
+  if (!reuse) {
+    if (!hit) next.pixels = calloc(count, sizeof *next.pixels);
+    next.display = malloc(count * sizeof *next.display);
+    if (!hit) next.samples = calloc(count, sizeof *next.samples);
+    next.exact = calloc(count, 1);
+    next.spacing = malloc(count);
+    if (!next.spacing || !next.display || !next.exact || (!hit && (!next.samples || !next.pixels))) {
+      next.close();
+      return false;
+    }
+  }
   next.coarse = calloc((size_t)cols * rows, sizeof *next.coarse);
   next.tiles = calloc(next.tile_count, sizeof *next.tiles);
-  if (!next.spacing || !next.display || (!hit && (!next.samples || !next.pixels)) || !next.exact || !next.coarse || !next.tiles) {
+  if (!next.coarse || !next.tiles) {
     next.close();
     return false;
   }
   if (!hit && !r.backdrop.cover(view, s, ramp)) { next.close(); return false; }
+  if (reuse) {
+    next.samples = r.samples; r.samples = NULL;
+    next.pixels = r.pixels; r.pixels = NULL;
+    next.display = r.display; r.display = NULL;
+    next.spacing = r.spacing; r.spacing = NULL;
+    next.exact = r.exact; r.exact = NULL;
+    memset(next.exact, 0, count);
+  }
   if (hit) {
     next.samples = hit->samples;
     next.pixels = hit->colors;
@@ -680,7 +745,6 @@ bool Raster.set_view(Raster &r, Camera view, const MapSettings &s, const ColorRa
     next.step = 0;
     memcpy(next.display, next.pixels, count * sizeof *next.display);
   }
-  bool aligned = _aligned(old, view);
   memset(next.spacing, hit ? 0 : 255, count);
   Bounds kept = {0};
   double dx = view.left - old.left, dy = view.top - old.top;

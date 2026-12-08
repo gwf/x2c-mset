@@ -3,11 +3,12 @@
 const assert = require('node:assert/strict');
 const {setTimeout: delay} = require('node:timers/promises');
 const {chromium} = require('playwright');
+const {startTrace} = require('./chrome-presentation.cjs');
 const palette = '1740915533,0,3,3,67,144,118';
 const boundary = [-.5190637251986551, .47663772949624233];
 const baselineZoom = 40.93833443467833;
 
-async function replay(browser, url, kind, edges) {
+async function replay(browser, url, kind, edges, traceWheel) {
   const shared = url.pathname.endsWith('/shared.html');
   const script = shared ? 'shared' : 'still';
   const page = await browser.newPage({viewport: {width: 768, height: 512}, deviceScaleFactor: 2});
@@ -20,9 +21,11 @@ async function replay(browser, url, kind, edges) {
         const draw = 'ctx.putImageData(new ImageData(bytes, canvas.width, canvas.height), 0, 0);';
         assert.ok(body.includes(draw));
         body = body.replace(draw, draw + '\nwindow.drawn = [core._view_real(), core._view_imaginary(), core._view_zoom()];');
-        body += '\nwindow.readCamera = () => window.drawn;';
+        if (traceWheel) body = body.replace(draw, draw + ' window.markCamera?.(core._view_zoom());');
+        body += '\nwindow.readCamera = () => window.drawn; window.targetZoom = () => core._view_zoom();';
       } else {
-        body += '\nwindow.readCamera = () => displayedCamera && [(displayedCamera.left + width/2) * displayedCamera.scale, -(displayedCamera.top + height/2) * displayedCamera.scale, homeScale / displayedCamera.scale];';
+        if (traceWheel) body = body.replaceAll('displayedCamera = view;', 'displayedCamera = view; window.markCamera?.(homeScale / view.scale);');
+        body += '\nwindow.targetZoom = () => homeScale / camera.scale; window.readCamera = () => displayedCamera && [(displayedCamera.left + width/2) * displayedCamera.scale, -(displayedCamera.top + height/2) * displayedCamera.scale, homeScale / displayedCamera.scale];';
       }
       await route.fulfill({response, body});
     });
@@ -39,6 +42,7 @@ async function replay(browser, url, kind, edges) {
     });
     const start = pan || edges ? [-1.6, .8, 32] : [...boundary, outward ? baselineZoom : baselineZoom / 8];
     url.searchParams.set('page', '');
+    if (traceWheel) url.searchParams.set('test', '');
     url.hash = 'view=' + start + '&palette=' + palette;
     await page.goto(String(url));
     await page.waitForFunction(name => window.readCamera?.() && performance.getEntriesByName(name + '-done').length, script);
@@ -77,6 +81,7 @@ async function replay(browser, url, kind, edges) {
       requestAnimationFrame(frame);
     }, edges);
     const session = await page.context().newCDPSession(page);
+    const finishTrace = traceWheel ? await startTrace(session, page) : null;
     const x = pan ? 115 : 384;
     const mouse = options => session.send('Input.dispatchMouseEvent', {x, y: 256, ...options});
     await mouse({type: 'mouseMoved'});
@@ -91,6 +96,8 @@ async function replay(browser, url, kind, edges) {
     await Promise.all(events);
     if (pan) await mouse({type: 'mouseReleased', x: x + 528, button: 'left', clickCount: 1});
     await page.waitForTimeout(600);
+    const presentation = finishTrace ? await finishTrace() : undefined;
+    if (presentation && shared) presentation.workerPackets = await page.evaluate(() => packetCounts.at(-1) - packetCounts[0]);
     const {trace, inputStart, black} = await page.evaluate(() => ({trace, inputStart, black}));
     if (edges) assert.equal(black, 0, "uncolored pixel in the exterior border");
     assert.ok(inputStart !== null && trace.length > 1);
@@ -111,19 +118,21 @@ async function replay(browser, url, kind, edges) {
     assert.ok(Math.abs(zoom / end[2] - 1) < 1e-7);
     const intervals = trace.slice(1).map((row,i) => row[0]-trace[i][0]).sort((a,b) => a-b);
     const quantile = q => intervals[Math.ceil(q*intervals.length)-1];
-    console.log(JSON.stringify({viewer: url.origin + url.pathname, kind, edges, cameras: trace.length, medianMs: quantile(.5),
+    console.log(JSON.stringify({viewer: url.origin + url.pathname, kind, edges, presentation, cameras: trace.length, medianMs: quantile(.5),
       p95Ms: quantile(.95), firstMs: trace[0][0]-inputStart, lastMs: trace.at(-1)[0]-inputStart}));
   } finally { await page.close(); }
 }
 
 (async () => {
   const edges = process.argv.includes('--edges');
-  const urls = process.argv.slice(2).filter(a => a !== '--edges');
+  const traceWheel = process.argv.includes('--trace-wheel');
+  const urls = process.argv.slice(2).filter(a => a !== '--edges' && a !== '--trace-wheel');
+  assert.ok(!(edges && traceWheel), 'run edge readback separately from timing');
   assert.ok(urls.length, 'Supply one or more local viewer URLs');
   const browser = await chromium.launch({channel: 'chrome'});
   try {
-    for (const url of urls) for (const kind of (edges ? ['pan','out','out-in','in-out'] : ['pan','out','in','out-in','in-out'])) {
-      await replay(browser, new URL(url), kind, edges);
+    for (const url of urls) for (const kind of (edges ? ['pan','out','out-in','in-out'] : traceWheel ? ['out','in','out-in','in-out'] : ['pan','out','in','out-in','in-out'])) {
+      await replay(browser, new URL(url), kind, edges, traceWheel);
     }
   } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

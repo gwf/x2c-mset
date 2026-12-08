@@ -12,7 +12,7 @@ else if (params.has('page')) viewport.classList.add('page');
 const core = await createRenderer();
 const pool = [];
 let controls, colors, paintFrame = 0, inputPending = false, failed = false, completed = false;
-let inputFrame;
+let inputFrame, wheelIdle = 0;
 let pendingWorkers = 0, peakWorkers = 0, transfers = 0;
 const fade = params.get('fade') === '0' || matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : .5;
 const jobs = Number(core._view_jobs());
@@ -48,11 +48,19 @@ function publish() {
 }
 
 function dispatch() {
+  if (failed) return;
+  // Keep drawing each requested camera. When cached detail covers the
+  // canvas, let a wheel burst finish before starting work it will cancel.
+  if (wheelIdle && !core._view_flying() && core._view_covered()) {
+    publish();
+    return;
+  }
   for (const slot of pool) {
     if (slot.busy) continue;
     const bytes = core._view_take();
     if (!bytes) break;
-    const packet = core.HEAPU8.slice(jobs, jobs + bytes).buffer;
+    const packet = slot.packet?.byteLength === bytes ? slot.packet : new ArrayBuffer(bytes);
+    new Uint8Array(packet).set(core.HEAPU8.subarray(jobs, jobs + bytes));
     slot.busy = true;
     transfers++;
     peakWorkers = Math.max(peakWorkers, ++pendingWorkers);
@@ -69,10 +77,11 @@ function fail(error) {
 
 for (let i = 0; i < Math.min(6, navigator.hardwareConcurrency || 1); i++) {
   const worker = new Worker(new URL('./shared-worker.js', import.meta.url), {type: 'module'});
-  const slot = {worker, busy: false};
+  const slot = {worker, busy: false, packet: null};
   pool.push(slot);
   worker.onmessage = ({data}) => {
     if (data.error) return fail(new Error(data.error));
+    slot.packet = data;
     slot.busy = false;
     pendingWorkers--;
     core.HEAPU8.set(new Uint8Array(data), jobs);
@@ -156,6 +165,8 @@ canvas.onlostpointercapture = event => pointers.delete(event.pointerId);
 canvas.onwheel = event => {
   event.preventDefault();
   const p = at(event);
+  clearTimeout(wheelIdle);
+  wheelIdle = setTimeout(() => { wheelIdle = 0; dispatch(); }, 50);
   const units = event.deltaMode === 1 ? 1/3 : event.deltaMode === 2 ? 80 : .01;
   core._view_scroll(p.x, p.y, Math.log2(1.2) * Math.max(-240, Math.min(240, -event.deltaY * units)));
   requestView();
