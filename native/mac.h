@@ -14,4 +14,7 @@ void mset_open_url(const char *url);
 void mset_copy_view(const char *fragment, bool embed);
 void mset_save_image(const void *pixels, int width, int height);
 void mset_post(void *window, const char *fragment, const void *pixels, int width, int height);
+void *mset_submit(void (*run)(void *), void *batch);
+bool mset_wait(void *group, int64_t nanoseconds);
+void mset_join(void *group);
 #endif

@@ -57,6 +57,34 @@ $(STILL_OUTPUT)/sampler.wasm: $(SOURCES) Makefile web/wasm-cc $(WASM_RUNTIME) $(
 	"$(WASM_CC)" $(FLAGS) -sENVIRONMENT=worker -sEXPORTED_FUNCTIONS=$(SAMPLER) \
 	  -sEXPORTED_RUNTIME_METHODS=HEAPF32,HEAPF64,HEAPU8 -o "$(STILL_OUTPUT)/sampler.js"
 
+SPIKE_SOURCES := web/render-bridge.x navigation.x render.x $(SOURCES)
+SPIKE_EXPORTS := _view_seek,_view_frame,_view_move,_view_home,_view_depth,_view_zoom,_view_real,_view_imaginary,_view_slider,_view_at_home,_view_flying,_view_colors,_view_positions,_view_palette,_view_pixels,_view_present,_view_fading,_view_step,_view_preview_ready,_view_points,_view_jobs,_view_take,_view_run,_view_accept
+.PHONY: spike spike-web check-spike
+spike-web: spike
+	python3 tools/serve.py --port "$(PORT)" --open --page "shared.html?page" "$(STILL_OUTPUT)"
+
+check-spike: spike check-native
+	node tests/shared-viewer.cjs
+
+spike: web-build $(STILL_OUTPUT)/shared.html $(STILL_OUTPUT)/shared.js $(STILL_OUTPUT)/shared-worker.js $(STILL_OUTPUT)/render.wasm
+
+$(STILL_OUTPUT)/shared.html: web/still.html
+	mkdir -p "$(@D)"
+	sed 's/still.js?preview=8/shared.js/' "$<" > "$@"
+
+$(STILL_OUTPUT)/shared.js $(STILL_OUTPUT)/shared-worker.js: $(STILL_OUTPUT)/%: web/%
+	mkdir -p "$(@D)"
+	cp "$<" "$@"
+
+$(STILL_OUTPUT)/render.wasm: $(SPIKE_SOURCES) Makefile web/wasm-cc $(WASM_RUNTIME) $(X2C)
+	mkdir -p "$(STILL_OUTPUT)" builds/obj/wasm/spike
+	"$(X2C)" build --kind static-library -O2 --package-dir "$(WASM_PACKAGES)" --cc "$(WASM_CC)" --ar emar --meta-cc cc \
+	  -I "$(WASM_CUI_INCLUDE)" --c-include-dir "$(WASM_CUI_INCLUDE)" --build-dir builds/obj/wasm/spike \
+	  --output builds/obj/wasm/librender.a $(SPIKE_SOURCES)
+	"$(WASM_CC)" -O2 --no-entry builds/obj/wasm/librender.a "$(WASM_RUNTIME)" -sALLOW_MEMORY_GROWTH=1 \
+	  -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web,worker -sEXPORTED_FUNCTIONS=$(SPIKE_EXPORTS) \
+	  -sEXPORTED_RUNTIME_METHODS=HEAPU8 -o "$(STILL_OUTPUT)/render.js"
+
 FOOTER_UI_EXPORTS := _footer_init,_footer_frame,_footer_pointer,_footer_key,_footer_mirror_focus,_footer_scroll,_footer_leave,_footer_focus,_footer_set_ramp_count,_footer_colors,_footer_positions,_footer_set_view,_footer_adjust,_footer_depth,_footer_popup,_footer_over_panel,_footer_over_info,_footer_bounds,_footer_events,_footer_post_notice,_mandelbrot_footer_state,_mandelbrot_footer_step
 ifeq ($(wildcard $(STILL_OUTPUT)/footer-ui.js),)
 $(STILL_OUTPUT)/footer-ui.wasm: force-link
@@ -90,8 +118,8 @@ APP := builds/mset.app/Contents
 
 # Wasm rounds multiply and add separately in the orbit iteration.
 NATIVE_FLAGS := -O2 -Xcc -ffp-contract=off -I "$(NATIVE_CUI)" --c-include-dir "$(NATIVE_CUI)" --c-include-dir "$(CURDIR)/native"
-RENDER_SOURCES := native/render.x $(SOURCES)
-NATIVE_SOURCES := $(RENDER_SOURCES) footer.x footer-ui.x
+RENDER_SOURCES := native/palette.x render.x $(SOURCES)
+NATIVE_SOURCES := native/workers.x navigation.x $(RENDER_SOURCES) footer.x footer-ui.x
 
 .PHONY: native run
 native: builds/mset $(APP)/Info.plist $(APP)/Resources/licenses/PALETTE-LICENSES.txt
@@ -129,10 +157,10 @@ $(APP)/MacOS/mset: native/main.x $(NATIVE_SOURCES) native/mac.h builds/obj/nativ
 check-native: builds/checks/native-render
 	"$<" builds/checks/native.rgba builds/checks/native-filtered.rgba builds/checks/home.rgba
 
-builds/checks/native-render: tests/native-render.x $(RENDER_SOURCES) builds/obj/native/mac.o Makefile
+builds/checks/native-render: tests/native-render.x native/workers.x $(RENDER_SOURCES) builds/obj/native/mac.o Makefile
 	mkdir -p "$(@D)"
 	"$(X2C)" build $(NATIVE_FLAGS) --build-dir builds/obj/native/check --output "$@" \
-	  tests/native-render.x $(RENDER_SOURCES) builds/obj/native/mac.o -framework JavaScriptCore
+	  tests/native-render.x native/workers.x $(RENDER_SOURCES) builds/obj/native/mac.o -framework JavaScriptCore
 
 
 .PHONY: check dist

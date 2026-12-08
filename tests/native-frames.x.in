@@ -1,0 +1,36 @@
+int main(void) {
+  Offscreen screen = auto Offscreen.open(320, 240);
+  Ui ui = screen.ui();
+  ui.set_viewport(320, 240, 1);
+  Explorer e = {.ui = ui, INIT};
+  if (!_apply_palette(e)) return 1;
+  defer e.raster.close();
+  CLOSE
+  defer ui.image_destroy(e.texture);
+  for (int stage = 0; stage < 6; stage++) {
+    if (stage == 0 || stage == 4) { NAV.real = -.738; NAV.imaginary = .135; NAV.zoom = 16; }
+    if (stage == 1) NAV.real += 8 * e.raster.camera.scale;
+    if (stage == 2) NAV.zoom = 32;
+    if (stage == 3) NAV.zoom = 16;
+    if (stage == 5) { NAV.real=-1.1955202441689496; NAV.imaginary=.31139516744986184; NAV.zoom=2263677651772.9004; }
+    double start = Time.monotonic().total_seconds(), preview = -1, worst = 0;
+    for (int frame = 0; frame < 3600; frame++) {
+      double before = Time.monotonic().total_seconds();
+      screen.begin();
+      if (!_draw_frame(e)) return 1;
+      screen.end();
+      double end = Time.monotonic().total_seconds();
+      worst = fmax(worst, end - before);
+      if (preview < 0 && (e.raster.limit == DETAIL_LIMIT || !e.raster.step)) preview = end - start;
+      if (!e.raster.step) {
+        printf("STAGE %d preview %.1f settled %.1f maxFrame %.1f ms\n",stage,preview*1000,(end-start)*1000,worst*1000);
+        fflush(stdout);
+        break;
+      }
+      if (frame==3599) return 2;
+      double wait = .016667 - (end-before);
+      if (wait>0) usleep((unsigned)(wait*1000000));
+    }
+  }
+  return 0;
+}

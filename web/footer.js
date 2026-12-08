@@ -38,7 +38,7 @@ export function initialColors(canvas) {
   return {palette: renderPalette(initialValues, canvas), fragment: initialValues.join(',')};
 }
 
-export async function mountFooter(viewport, setPalette, viewFragment) {
+export async function mountFooter(viewport, setPalette, viewFragment, pageName = 'still.html') {
   const byId = id => document.getElementById(id);
   const overlay = byId('controls-overlay'), canvas = viewport.querySelector('canvas');
   const elements = names.map(name => name === 'depth' ? viewport.querySelector('.zoom-slider') : byId(name));
@@ -85,10 +85,10 @@ export async function mountFooter(viewport, setPalette, viewFragment) {
   // full-page viewer. Any page that frames still.html shows it in embedded mode.
   function shareText(name) {
     const hash = viewFragment();
-    const page = new URL('still.html?page', location.href);
+    const page = new URL(pageName + '?page', location.href);
     page.hash = hash;
     if (name === 'copy-link') return page.href;
-    const frame = new URL('still.html', page);
+    const frame = new URL(pageName, page);
     frame.hash = page.hash;
     return '<iframe src="' + frame.href + '" title="Mandelbrot viewer" width="640" height="427"' +
       ' style="border:0" allow="fullscreen; clipboard-write; web-share" allowfullscreen></iframe>';

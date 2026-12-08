@@ -10,6 +10,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("directory", type=Path, nargs="?", default=Path(__file__).resolve().parent)
 parser.add_argument("--port", type=int, default=4416)
 parser.add_argument("--open", action="store_true")
+parser.add_argument("--page", default="")
 args = parser.parse_args()
 if not (args.directory / "index.html").is_file():
     parser.error("Build the viewer with make web-build first.")
@@ -30,7 +31,7 @@ with server:
     url = f"http://127.0.0.1:{server.server_port}/"
     print(url, flush=True)
     if args.open:
-        webbrowser.open_new_tab(url)
+        webbrowser.open_new_tab(url + args.page)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

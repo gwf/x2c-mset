@@ -96,3 +96,19 @@ void mset_post(void *window, const char *fragment, const void *pixels, int width
     NSView *view = [(__bridge NSWindow *)window contentView];
     [picker showRelativeToRect:view.bounds ofView:view preferredEdge:NSMaxYEdge];
 }
+
+// The UI owns each batch until the group finishes. Workers only write their batch.
+void *mset_submit(void (*run)(void *), void *batch) {
+    dispatch_group_t group = dispatch_group_create();
+    dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ run(batch); });
+    return (__bridge_retained void *)group;
+}
+
+bool mset_wait(void *group, int64_t nanoseconds) {
+    return dispatch_group_wait((__bridge dispatch_group_t)group, dispatch_time(DISPATCH_TIME_NOW, nanoseconds)) == 0;
+}
+
+void mset_join(void *group) {
+    dispatch_group_t owned = (__bridge_transfer dispatch_group_t)group;
+    dispatch_group_wait(owned, DISPATCH_TIME_FOREVER);
+}
