@@ -763,13 +763,18 @@ static void _publish_level(Raster &r) {
   level.samples = malloc(count * sizeof *level.samples);
   level.colors = malloc(count * sizeof *level.colors);
   if (!level.samples || !level.colors) { level.close(); return; }
+  bool has_sample = false;
   for (int y = 0; y < rows; y++) for (int x = 0; x < cols; x++) {
     int sx = x0 + x * step, sy = y0 + y * step;
     size_t i = (size_t)y * cols + x, at = (size_t)sy * w + sx;
     int pitch = (w + PREVIEW_STEP - 1) / PREVIEW_STEP;
     bool known = r.exact[at] || (r.limit == PREVIEW_LIMIT && r.coarse[sy / PREVIEW_STEP * pitch + sx / PREVIEW_STEP].at < 0);
     level.samples[i] = known ? r.samples[at] : NAN;
+    has_sample |= known;
   }
+  // A short pass can finish without resolving even one deep orbit. Keep
+  // the preceding colored grid available to the next pan or wheel event.
+  if (!has_sample) { level.close(); return; }
   level.recolor(r.settings, r.ramp);
   _project_rect(r.camera, r.pixels, level, &r, r.work, false);
   r.preview.close();

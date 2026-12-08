@@ -99,6 +99,20 @@ static void _check_deep_backdrop(const MapSettings &s, const ColorRamp &ramp) {
   }
 }
 
+static void _check_interrupted_preview(const MapSettings &s, const ColorRamp &ramp) {
+  Raster r = {0};
+  defer r.close();
+  Camera c = centered_camera(96, 64, .250001, 0, 1e-14);
+  _require(r.set_view(c, s, ramp), "could not start deep preview");
+  while (r.step == PREVIEW_STEP) r.batch();
+  _require(r.preview.colors && r.preview.camera.same_view(c), "missing full-depth coarse grid");
+
+  Camera next = centered_camera(96, 64, .250001, 0, c.scale * .8);
+  _require(r.set_view(next, s, ramp), "could not interrupt deep preview");
+  while (r.limit == PREVIEW_LIMIT) r.batch();
+  _require(r.preview.colors && r.preview.camera.same_view(c), "empty pass discarded the last colored grid");
+}
+
 static void _check_minification(void) {
   Camera src = {.width = 32, .height = 32, .scale = 1};
   cui_color stripes[32 * 32], result[4 * 4] = {0};
@@ -253,6 +267,7 @@ int main(int argc, char **argv) {
   _require(ramp.generate(s), "could not generate palette");
   _check_workers(s, ramp);
   _check_deep_backdrop(s, ramp);
+  _check_interrupted_preview(s, ramp);
   _check_minification();
   _check_magnification();
   _check_reduced_history(s, ramp);
