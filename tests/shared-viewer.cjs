@@ -188,6 +188,20 @@ async function main() {
             return total;
           });
           assert.equal(black, 0, 'black placeholders in the exterior during sustained navigation');
+          // An exterior orbit near the parabolic cusp takes over 2,048
+          // iterations. Keep replies held while changing the camera.
+          for (const zoom of [1e13, 5e12, 2.5e12, 5e12, 1e13]) {
+            const missing = await margin.evaluate(async zoom => {
+              sharedViewer.seek(.250001, 0, zoom);
+              await new Promise(requestAnimationFrame);
+              const canvas = document.querySelector('canvas');
+              const rgba = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+              for (let i = 0; i < rgba.length; i += 4)
+                if (!(rgba[i] | rgba[i + 1] | rgba[i + 2])) return true;
+              return false;
+            }, zoom);
+            assert.equal(missing, false, 'unfinished deep orbit displayed as black');
+          }
         }
       } finally { await margin.close(); }
     }

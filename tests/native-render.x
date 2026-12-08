@@ -72,6 +72,33 @@ static void _check_workers(const MapSettings &s, const ColorRamp &ramp) {
   _settle(r);
 }
 
+// This exterior point escapes after the preview cutoff. Near the precision
+// limit its entire neighborhood escapes, so any black border is spurious.
+static void _check_deep_backdrop(const MapSettings &s, const ColorRamp &ramp) {
+  int w = 96, h = 64;
+  double real = .250001, imaginary = 0;
+  Camera origin = centered_camera(w, h, real, imaginary, 0);
+  Raster r = {0};
+  defer r.close();
+  // Start cold, then pan and reverse zooms without receiving any new jobs.
+  const double scales[] = {1, 1, 2, 4, 2, 1};
+  for (int frame = 0; frame < 6; frame++) {
+    Camera c = centered_camera(w, h, real, imaginary, origin.scale * scales[frame]);
+    if (frame) c.left += w / 3;
+    _require(r.set_view(c, s, ramp), "could not open deep exterior");
+    r.present(frame + 1, .5);
+    float samples[96 * 64];
+    mandelbrot_strided_region(samples, c.left + c.offset_x, c.top + c.offset_y,
+                              c.scale, 1, w, h, DETAIL_LIMIT);
+    for (int i = 0; i < w * h; i++) {
+      _require(samples[i] > PREVIEW_LIMIT, "deep exterior fixture changed");
+      cui_color p = r.display[i];
+      _require(p.a == 255 && (p.r || p.g || p.b), "unfinished orbit flashed black");
+    }
+    if (!frame) _settle(r);
+  }
+}
+
 static void _check_minification(void) {
   Camera src = {.width = 32, .height = 32, .scale = 1};
   cui_color stripes[32 * 32], result[4 * 4] = {0};
@@ -92,10 +119,9 @@ static void _check_magnification(void) {
   Camera dst = {.width = 6, .height = 2, .left = 2, .top = 2, .scale = .5};
   Raster r = {.display = result, .flight = {.current = image}};
   r.paint_flight(dst);
-  // At 2x, integrate each peak and trough. The midpoints retain their mean.
-  int expected[] = {191, 128, 64, 128, 191, 128};
+  // At 2x, the two sample positions average opposite stripes at any phase.
   for (int i = 0; i < 12; i++)
-    _require(result[i].r == expected[i % 6] && result[i].a == 255, "magnified stripe flickered");
+    _require(result[i].r == 128 && result[i].a == 255, "magnified stripe flickered");
   dst.scale = 1;
   dst.left = dst.top = 0;
   r.paint_flight(dst);
@@ -226,6 +252,7 @@ int main(int argc, char **argv) {
   ColorRamp ramp = {0};
   _require(ramp.generate(s), "could not generate palette");
   _check_workers(s, ramp);
+  _check_deep_backdrop(s, ramp);
   _check_minification();
   _check_magnification();
   _check_reduced_history(s, ramp);

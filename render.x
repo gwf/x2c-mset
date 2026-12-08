@@ -160,8 +160,44 @@ bool SampleImage.cover(SampleImage &image, const Camera &c, const MapSettings &s
   next.samples = malloc(count * sizeof *next.samples);
   next.colors = malloc(count * sizeof *next.colors);
   if (!next.samples || !next.colors) { next.close(); return false; }
-  mandelbrot_strided_region(next.samples, region.left + c.offset_x, region.top + c.offset_y,
-                            c.scale, step, cols, rows, PREVIEW_LIMIT);
+  // An unfinished orbit has no color yet. Preserve cheaply resolved samples
+  // and bound the number of full-depth samples computed on the input thread.
+  enum { DEEP_SAMPLES = 96 };
+  MandelbrotOrbit *orbits = malloc(cols * sizeof *orbits);
+  if (!orbits) { next.close(); return false; }
+  defer free(orbits);
+  int pending = 0;
+  for (int y = 0; y < rows; y++) {
+    memset(orbits, 0, cols * sizeof *orbits);
+    float *line = next.samples + y * cols;
+    mandelbrot_checkpoint_region(line, orbits, NULL, cols, region.left + c.offset_x,
+                                 region.top + c.offset_y + y * (double)step, c.scale, step, cols, 1, PREVIEW_LIMIT);
+    for (int x = 0; x < cols; x++) {
+      if (orbits[x].at >= 0) { line[x] = NAN; pending++; }
+    }
+  }
+  if (pending > DEEP_SAMPLES) {
+    while ((size_t)cols * rows > DEEP_SAMPLES) {
+      step *= 2;
+      cols = (region.width + step - 1) / step;
+      rows = (region.height + step - 1) / step;
+    }
+    next.step = step;
+    mandelbrot_strided_region(next.samples, region.left + c.offset_x, region.top + c.offset_y,
+                              c.scale, step, cols, rows, DETAIL_LIMIT);
+  } else if (pending) {
+    for (int y = 0; y < rows; y++) {
+      float *line = next.samples + y * cols;
+      for (int x = 0; x < cols;) {
+        int start = x;
+        while (x < cols && isnan(line[x])) x++;
+        if (x > start)
+          mandelbrot_strided_region(line + start, region.left + c.offset_x + start * (double)step,
+                                    region.top + c.offset_y + y * (double)step, c.scale, step, x - start, 1, DETAIL_LIMIT);
+        else x++;
+      }
+    }
+  }
   next.recolor(s, ramp);
   image.close();
   image = next;
@@ -322,14 +358,12 @@ typedef struct Taps { int a, b, c, wa, wc; } Taps;
 static Taps _taps(double at, double width, int count, double aperture) {
   at = fmax(0, fmin(count - 1, at));
   if (aperture > 0) {
-    // Integrate linear reconstruction over a source-space interval. As the
-    // interval crosses a sample center, the two triangular end areas vary
-    // continuously. Zero aperture recovers ordinary linear interpolation.
+    // Average two linear samples separated by this fraction of a source
+    // cell. Their screen-space separation grows with the projected cell.
     int center = (int)(at + .5);
     double t = at - center, half = aperture * .5;
-    double left = fmax(0, half - t), right = fmax(0, half + t);
-    double wa = t <= -half ? -t : left * left / (2 * aperture);
-    double wc = t >= half ? t : right * right / (2 * aperture);
+    double wa = .5 * (fmax(0, -t - half) + fmax(0, -t + half));
+    double wc = .5 * (fmax(0,  t - half) + fmax(0,  t + half));
     return (Taps){center - (center > 0), center, center + (center + 1 < count),
                   (int)(256 * wa + .5), (int)(256 * wc + .5)};
   }
@@ -353,19 +387,34 @@ static cui_color _weighted(cui_color a, cui_color b, cui_color c, int wa, int wc
                      (a.b*wa + b.b*wb + c.b*wc + 128) >> 8, a.a & b.a & c.a};
 }
 
-static void _resample_rows(cui_color *pixels, unsigned char *spacing, int pitch, int quality, bool sparse,
+// Dense rows have opaque alpha. All four bytes can use the same blend;
+// the weights sum to 256 and the rounded sum fits in sixteen bits.
+static void _blend_span(cui_color *dest, const cui_color *a, const cui_color *b,
+                        const cui_color *c, int count, int wa, int wc) {
+  unsigned char *restrict output = (unsigned char *)dest;
+  const unsigned char *first = (const unsigned char *)a, *mid = (const unsigned char *)b,
+                      *last = (const unsigned char *)c;
+  int wb = 256 - wa - wc;
+  for (size_t i = 0; i < (size_t)count * sizeof *dest; i++) {
+    uint16_t sum = first[i] * wa + mid[i] * wb + last[i] * wc + 128;
+    output[i] = sum >> 8;
+  }
+}
+
+static bool _resample_rows(cui_color *pixels, unsigned char *spacing, int pitch, int quality, bool sparse, bool fresh,
                            const cui_color *source, int cols, int rows, int w, int h,
                            double x0, double y0, double width, double aperture) {
   Taps *horizontal = malloc((size_t)w * sizeof *horizontal);
   cui_color *lines = malloc(3 * (size_t)w * sizeof *lines);
   defer free(horizontal);
   defer free(lines);
-  if (!lines || !horizontal) return;
+  if (!lines || !horizontal) return false;
   for (int x = 0; x < w; x++) horizontal[x] = _taps(x0 + x * width, width, cols, aperture);
   int saved[3] = {-1, -1, -1};
   for (int y = 0; y < h; y++) {
     size_t start = (size_t)y * pitch;
-    unsigned char *quality_row = spacing ? spacing + start : NULL;
+    unsigned char *quality_row = spacing && !fresh ? spacing + start : NULL;
+    if (fresh) memset(spacing + start, quality, w);
     int left = 0;
     if (quality_row) while (left < w && quality_row[left] < quality) left++;
     if (left == w) continue;
@@ -401,31 +450,42 @@ static void _resample_rows(cui_color *pixels, unsigned char *spacing, int pitch,
         }
       } else {
         if (quality_row) memset(quality_row + x, quality, end - x);
-        for (; x < end; x++)
-          pixels[start + x] = _weighted(a[x], b[x], c[x], t.wa, t.wc);
+        _blend_span(pixels + start + x, a + x, b + x, c + x, end - x, t.wa, t.wc);
+        x = end;
       }
     }
   }
+  return true;
+}
+
+static bool _aligned(const Camera &a, const Camera &b) =>
+  a.scale == b.scale && a.offset_x == b.offset_x && a.offset_y == b.offset_y;
+
+// Smaller spacing means a finer source. Zero identifies exact grid samples.
+static int _projected_spacing(const Camera &view, const SampleImage &image) {
+  if (image.step == 1 && _aligned(view, image.camera)) return 0;
+  double ratio = view.scale / image.camera.scale;
+  return (int)fmin(254, fmax(1, 128 + round(8 * (log2(image.step) - log2(ratio)))));
 }
 
 // Only aligned samples from the original grid can seed an exact value.
-static void _project_rect(const Camera &c, cui_color *pixels, SampleImage &image, Raster *target, Bounds clip) {
-  if (!image.colors) return;
+static Bounds _project_rect(const Camera &c, cui_color *pixels, SampleImage &image, Raster *target, Bounds clip, bool fresh) {
+  if (!image.colors) return (Bounds){0};
   Camera src = image.camera;
   int step = image.step, cols = (src.width + step - 1) / step, rows = (src.height + step - 1) / step;
   double ratio = c.scale / src.scale;
-  bool aligned = c.scale == src.scale && c.offset_x == src.offset_x && c.offset_y == src.offset_y;
+  bool aligned = _aligned(c, src);
   double x0 = aligned ? c.left - src.left : fma(c.left, ratio, -src.left) + c.offset_x * ratio - src.offset_x;
   double y0 = aligned ? c.top - src.top : fma(c.top, ratio, -src.top) + c.offset_y * ratio - src.offset_y;
-  if (!(ratio > 0) || !isfinite(ratio) || !isfinite(x0) || !isfinite(y0)) return;
+  if (!(ratio > 0) || !isfinite(ratio) || !isfinite(x0) || !isfinite(y0)) return (Bounds){0};
   int left = (int)fmax(clip.x, fmin(clip.right, ceil((-.5 - x0) / ratio)));
   int right = (int)fmax(clip.x, fmin(clip.right, ceil((src.width - .5 - x0) / ratio)));
   int top = (int)fmax(clip.y, fmin(clip.bottom, ceil((-.5 - y0) / ratio)));
   int bottom = (int)fmax(clip.y, fmin(clip.bottom, ceil((src.height - .5 - y0) / ratio)));
-  if (right <= left || bottom <= top) return;
+  if (right <= left || bottom <= top) return (Bounds){0};
   // Keep finer history ahead of a coarse preview even when both grids
   // cover a destination pixel several times. Reserve 0 for exact samples.
-  int spacing = (int)fmin(254, fmax(1, 128 + round(8 * (log2(step) - log2(ratio)))));
+  int spacing = _projected_spacing(c, image);
   const cui_color *colors = image.colors;
   double width = ratio / step;
   if (target && step == 1 && width >= 2 && _build_mips(image, cols, rows)) {
@@ -440,6 +500,7 @@ static void _project_rect(const Camera &c, cui_color *pixels, SampleImage &image
     }
   }
   size_t at = (size_t)top * c.width + left;
+  Bounds painted = {left, top, right, bottom};
   if (aligned && step == 1) {
     for (int y = top; y < bottom; y++, at += c.width) {
       size_t from = (size_t)(int)(y0 + y) * cols + (int)(x0 + left), n = right - left;
@@ -449,15 +510,15 @@ static void _project_rect(const Camera &c, cui_color *pixels, SampleImage &image
         memset(target->spacing + at, 0, n); memset(target->exact + at, 1, n);
       }
     }
-    return;
+    return painted;
   }
   if (width <= 2) {
     // Start at zero on the exact grid. Reach a one-sample filter when the
     // projected pixel width has fallen by one eighth.
-    double aperture = step == 1 && c.scale < src.scale ? fmin(1, 8 * (1 - width)) : 0;
-    _resample_rows(pixels + at, target ? target->spacing + at : NULL, c.width, spacing, image.sparse, colors,
-                   cols, rows, right-left, bottom-top, (x0 + left*ratio)/step, (y0 + top*ratio)/step, width, aperture);
-    return;
+    double aperture = fmax(0, fmin(1, 8 * (1 - width)));
+    if (!_resample_rows(pixels + at, target ? target->spacing + at : NULL, c.width, spacing, image.sparse, fresh, colors,
+                   cols, rows, right-left, bottom-top, (x0 + left*ratio)/step, (y0 + top*ratio)/step, width, aperture)) return (Bounds){0};
+    return painted;
   }
   // A transient flight or sparse preview can lack reduced levels.
   for (int y = top; y < bottom; y++) {
@@ -473,10 +534,11 @@ static void _project_rect(const Camera &c, cui_color *pixels, SampleImage &image
       if (target) target->spacing[i] = spacing;
     }
   }
+  return painted;
 }
 
 static void _project(const Camera &c, cui_color *pixels, SampleImage &image, Raster *target) {
-  _project_rect(c, pixels, image, target, (Bounds){0, 0, c.width, c.height});
+  _project_rect(c, pixels, image, target, (Bounds){0, 0, c.width, c.height}, false);
 }
 
 void Raster.paint_flight(Raster &r, const Camera &view) {
@@ -492,11 +554,35 @@ void Raster.paint_flight(Raster &r, const Camera &view) {
   r.dirty = true;
 }
 
-static void _paint_sources(Raster &r, Bounds clip) {
+static void _paint_layers(Raster &r, SampleImage *layers[5], Bounds clip) {
   if (clip.x >= clip.right || clip.y >= clip.bottom) return;
-  for (int i = 2; i >= 0; i--) _project_rect(r.camera, r.pixels, r.history[i], &r, clip);
-  _project_rect(r.camera, r.pixels, r.preview, &r, clip);
-  _project_rect(r.camera, r.pixels, r.backdrop, &r, clip);
+  for (int i = 0; i < 5; i++) _project_rect(r.camera, r.pixels, *layers[i], &r, clip, false);
+}
+
+// For a fresh clip, the finest opaque source can be copied without checking
+// the destination at each pixel. Only its exposed margins need other sources.
+static void _paint_sources(Raster &r, Bounds clip, bool fresh) {
+  if (clip.x >= clip.right || clip.y >= clip.bottom) return;
+  SampleImage *layers[] = {&r.history[2], &r.history[1], &r.history[0], &r.preview, &r.backdrop};
+  if (!fresh) { _paint_layers(r, layers, clip); return; }
+  SampleImage *best = NULL;
+  int finest = 255;
+  for (int i = 0; i < 5; i++) {
+    if (!layers[i]->colors) continue;
+    int spacing = _projected_spacing(r.camera, *layers[i]);
+    if (spacing <= finest) { finest = spacing; best = layers[i]; }
+  }
+  if (best && !best->sparse) {
+    Bounds box = _project_rect(r.camera, r.pixels, *best, &r, clip, true);
+    if (box.right > box.x && box.bottom > box.y) {
+      _paint_layers(r, layers, (Bounds){clip.x, clip.y, clip.right, box.y});
+      _paint_layers(r, layers, (Bounds){clip.x, box.y, box.x, box.bottom});
+      _paint_layers(r, layers, (Bounds){box.right, box.y, clip.right, box.bottom});
+      _paint_layers(r, layers, (Bounds){clip.x, box.bottom, clip.right, clip.bottom});
+      return;
+    }
+  }
+  _paint_layers(r, layers, clip);
 }
 
 void Raster.recolor(Raster &r, const MapSettings &s, const ColorRamp &ramp) {
@@ -516,7 +602,7 @@ void Raster.recolor(Raster &r, const MapSettings &s, const ColorRamp &ramp) {
       if (r.spacing[i] == 0) _color_samples(r.pixels + i, r.samples + i, 1, s, ramp);
       else r.spacing[i] = 255;
     }
-    _paint_sources(r, (Bounds){0, 0, r.camera.width, r.camera.height});
+    _paint_sources(r, (Bounds){0, 0, r.camera.width, r.camera.height}, false);
   }
 }
 
@@ -573,7 +659,7 @@ bool Raster.set_view(Raster &r, Camera view, const MapSettings &s, const ColorRa
     next.step = 0;
     memcpy(next.display, next.pixels, count * sizeof *next.display);
   }
-  bool aligned = old.scale == view.scale && old.offset_x == view.offset_x && old.offset_y == view.offset_y;
+  bool aligned = _aligned(old, view);
   memset(next.spacing, hit ? 0 : 255, count);
   Bounds kept = {0};
   double dx = view.left - old.left, dy = view.top - old.top;
@@ -603,10 +689,10 @@ bool Raster.set_view(Raster &r, Camera view, const MapSettings &s, const ColorRa
   memset(r.history, 0, sizeof r.history);
   if (next.step) {
     // The overlap already contains the best published source at these coordinates.
-    _paint_sources(next, (Bounds){0, 0, w, kept.y});
-    _paint_sources(next, (Bounds){0, kept.y, kept.x, kept.bottom});
-    _paint_sources(next, (Bounds){kept.right, kept.y, w, kept.bottom});
-    _paint_sources(next, (Bounds){0, kept.bottom, w, h});
+    _paint_sources(next, (Bounds){0, 0, w, kept.y}, true);
+    _paint_sources(next, (Bounds){0, kept.y, kept.x, kept.bottom}, true);
+    _paint_sources(next, (Bounds){kept.right, kept.y, w, kept.bottom}, true);
+    _paint_sources(next, (Bounds){0, kept.bottom, w, h}, true);
     // Restrict every pass to the region that still lacks published exact pixels.
     Bounds work = {0, 0, w, h};
     if (kept.right > kept.x && kept.bottom > kept.y) {
@@ -685,7 +771,7 @@ static void _publish_level(Raster &r) {
     level.samples[i] = known ? r.samples[at] : NAN;
   }
   level.recolor(r.settings, r.ramp);
-  _project_rect(r.camera, r.pixels, level, &r, r.work);
+  _project_rect(r.camera, r.pixels, level, &r, r.work, false);
   r.preview.close();
   r.preview = level;
 }
