@@ -81,7 +81,7 @@ async function replay(browser, url, kind, edges, traceWheel) {
       requestAnimationFrame(frame);
     }, edges);
     const session = await page.context().newCDPSession(page);
-    const finishTrace = traceWheel ? await startTrace(session, page) : null;
+    const finishTrace = traceWheel ? await startTrace(session, page, shared) : null;
     const x = pan ? 115 : 384;
     const mouse = options => session.send('Input.dispatchMouseEvent', {x, y: 256, ...options});
     await mouse({type: 'mouseMoved'});

@@ -188,6 +188,11 @@ static void _check_sparse_edge(void) {
   r.paint_flight(dst);
   _require(row[2].r > 0 && row[2].b > 0 && row[2].r + row[2].b == 255, "missing sample produced a hard edge");
   _require(!row[10].r && row[10].b == 255, "empty coverage replaced valid color");
+  // A 12-pixel output footprint also straddles the missing samples.
+  Camera reduced = {.width = 1, .height = 1, .scale = 12, .left = .25};
+  row[0] = CUI_RGB(0x0000ff);
+  r.paint_flight(reduced);
+  _require(row[0].r > 0 && row[0].b > 0 && row[0].r + row[0].b == 255, "reduced sparse edge lost coverage");
 }
 
 static void _check_reduced_history(const MapSettings &s, const ColorRamp &ramp) {

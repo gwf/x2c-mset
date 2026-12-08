@@ -358,19 +358,19 @@ static Footprint _footprint(double center, double width, int count) {
 }
 
 static cui_color _area_color(const cui_color *pixels, int pitch, Footprint x, Footprint y) {
-  double red = 0, green = 0, blue = 0;
+  double red = 0, green = 0, blue = 0, alpha = 0;
   for (int row = y.first; row <= y.last; row++) {
     double height = fmin(row + 1, y.end) - fmax(row, y.start);
     for (int col = x.first; col <= x.last; col++) {
       cui_color p = pixels[(size_t)row * pitch + col];
-      if (!p.a) return (cui_color){0};
+
       double area = height * (fmin(col + 1, x.end) - fmax(col, x.start));
-      red += area * p.r; green += area * p.g; blue += area * p.b;
+      red += area * p.r; green += area * p.g; blue += area * p.b; alpha += area * p.a;
     }
   }
   double area = (x.end - x.start) * (y.end - y.start);
   if (area <= 0) return (cui_color){0};
-  return (cui_color){red / area + .5, green / area + .5, blue / area + .5, 255};
+  return (cui_color){red / area + .5, green / area + .5, blue / area + .5, alpha / area + .5};
 }
 
 // Up to three source cells contribute after selecting a reduced level.
@@ -413,6 +413,16 @@ static cui_color _weighted(cui_color a, cui_color b, cui_color c, int wa, int wc
   cui_color result;
   memcpy(&result, &packed, sizeof result);
   return result;
+}
+
+// Missing samples are transparent black. Filtering their RGBA values
+// already multiplies the interpolated color by its coverage.
+static cui_color _over(cui_color base, cui_color color) {
+  if (color.a == 255) return color;
+  int rest = 255 - color.a;
+  return (cui_color){color.r + (base.r * rest + 127) / 255,
+                     color.g + (base.g * rest + 127) / 255,
+                     color.b + (base.b * rest + 127) / 255, 255};
 }
 
 // Dense rows have opaque alpha. All four bytes can use the same blend;
@@ -472,13 +482,7 @@ static bool _resample_rows(cui_color *pixels, unsigned char *spacing, int pitch,
         for (; x < end; x++) {
           cui_color color = _weighted(a[x], b[x], c[x], t.wa, t.wc);
           if (color.a) {
-            // Missing samples have transparent black RGBA. The filter
-            // already multiplied each channel by its sample coverage.
-            cui_color base = pixels[start + x];
-            int rest = 255 - color.a;
-            pixels[start + x] = (cui_color){color.r + (base.r * rest + 127) / 255,
-                                            color.g + (base.g * rest + 127) / 255,
-                                            color.b + (base.b * rest + 127) / 255, 255};
+            pixels[start + x] = _over(pixels[start + x], color);
             if (quality_row) quality_row[x] = quality;
           }
         }
@@ -564,7 +568,7 @@ static Bounds _project_rect(const Camera &c, cui_color *pixels, SampleImage &ima
       double col = fmin(cols - 1, fmax(0, (x0 + x * ratio) / step));
       cui_color color = _area_color(colors, cols, _footprint(col, width, cols), vertical);
       if (!color.a) continue;
-      pixels[i] = color;
+      pixels[i] = _over(pixels[i], color);
       if (target) target->spacing[i] = spacing;
     }
   }
@@ -588,15 +592,10 @@ void Raster.paint_flight(Raster &r, const Camera &view) {
   r.dirty = true;
 }
 
-static void _paint_layers(Raster &r, SampleImage *layers[5], Bounds clip) {
-  if (clip.x >= clip.right || clip.y >= clip.bottom) return;
-  for (int i = 0; i < 5; i++) _project_rect(r.camera, r.pixels, *layers[i], &r, clip, false);
-}
-
 // Soften a change in sample spacing at the actual edge of a cached image.
-static void _feather(Raster &r, size_t inside, int stride, int available) {
+static void _feather(Raster &r, size_t inside, int stride, int available, int quality) {
   int coarse = r.spacing[inside - stride], fine = r.spacing[inside];
-  if (!fine || coarse <= fine || coarse == 255) return;
+  if (fine != quality || !fine || coarse <= fine || coarse == 255) return;
   // Spacing is encoded in eighths of an octave around one screen pixel.
   int octave = (int)fmin(7, fmax(3, (coarse - 128 + 4) / 8));
   int width = (int)fmin(48, (1 << octave) / 2);
@@ -609,16 +608,27 @@ static void _feather(Raster &r, size_t inside, int stride, int available) {
   }
 }
 
-static void _feather_bounds(Raster &r, Bounds b, Bounds clip) {
+static void _feather_bounds(Raster &r, Bounds b, Bounds clip, int quality) {
+  if (b.right <= b.x || b.bottom <= b.y || !quality) return;
   int w = r.camera.width, across = (b.right - b.x + 1) / 2, down = (b.bottom - b.y + 1) / 2;
   for (int y = b.y; y < b.bottom && (b.x > clip.x || b.right < clip.right); y++) {
     size_t row = (size_t)y * w;
-    if (b.x > clip.x) _feather(r, row + b.x, 1, across);
-    if (b.right < clip.right) _feather(r, row + b.right - 1, -1, across);
+    if (b.x > clip.x) _feather(r, row + b.x, 1, across, quality);
+    if (b.right < clip.right) _feather(r, row + b.right - 1, -1, across, quality);
   }
   for (int x = b.x; x < b.right && (b.y > clip.y || b.bottom < clip.bottom); x++) {
-    if (b.y > clip.y) _feather(r, (size_t)b.y * w + x, w, down);
-    if (b.bottom < clip.bottom) _feather(r, (size_t)(b.bottom - 1) * w + x, -w, down);
+    if (b.y > clip.y) _feather(r, (size_t)b.y * w + x, w, down, quality);
+    if (b.bottom < clip.bottom) _feather(r, (size_t)(b.bottom - 1) * w + x, -w, down, quality);
+  }
+}
+
+static void _paint_layers(Raster &r, SampleImage *layers[5], Bounds clip) {
+  if (clip.x >= clip.right || clip.y >= clip.bottom) return;
+  for (int i = 0; i < 5; i++) {
+    SampleImage *source = layers[i];
+    if (!source->colors) continue;
+    Bounds box = _project_rect(r.camera, r.pixels, *source, &r, clip, false);
+    _feather_bounds(r, box, clip, _projected_spacing(r.camera, *source));
   }
 }
 
@@ -642,7 +652,7 @@ static void _paint_sources(Raster &r, Bounds clip, bool fresh) {
       _paint_layers(r, layers, (Bounds){clip.x, box.y, box.x, box.bottom});
       _paint_layers(r, layers, (Bounds){box.right, box.y, clip.right, box.bottom});
       _paint_layers(r, layers, (Bounds){clip.x, box.bottom, clip.right, clip.bottom});
-      _feather_bounds(r, box, clip);
+      _feather_bounds(r, box, clip, finest);
       // A dense source at four screen pixels per sample or finer can
       // carry the next wheel tick without a fresh round of worker jobs.
       if (finest <= 144 && !box.x && !box.y && box.right == r.camera.width && box.bottom == r.camera.height)

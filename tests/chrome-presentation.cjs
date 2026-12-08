@@ -2,7 +2,7 @@
 // presentation feedback. Canvas readback would change the workload.
 const assert = require('node:assert/strict');
 
-async function startTrace(cdp, page) {
+async function startTrace(cdp, page, shared) {
   const events = [];
   cdp.on('Tracing.dataCollected', ({value}) => events.push(...value));
   await page.evaluate(() => {
@@ -22,11 +22,11 @@ async function startTrace(cdp, page) {
     const complete = new Promise(resolve => cdp.once('Tracing.tracingComplete', resolve));
     await cdp.send('Tracing.end');
     await complete;
-    return summarize(events);
+    return summarize(events, shared);
   };
 }
 
-function summarize(events) {
+function summarize(events, shared) {
   const marks = events.filter(e => e.name.startsWith('mset-')).sort((a,b) => a.ts - b.ts);
   const {pid, tid} = marks[0];
   const main = events.filter(e => e.pid === pid && e.tid === tid).sort((a,b) => a.ts - b.ts);
@@ -55,7 +55,7 @@ function summarize(events) {
     return [.5,.95].map(q => +(sorted[Math.ceil(q*sorted.length)-1] / 1000).toFixed(2));
   }
   const inputs = [...wheels.values()].sort((a,b) => a.received-b.received);
-  const delivered = [], endToEnd = [], queue = [], after = [], intervals = [];
+  const delivered = [], endToEnd = [], queue = [], after = [], submit = [], compositor = [], intervals = [];
   for (const [i,w] of inputs.entries()) {
     queue.push(w.received - w.input);
     const next = inputs[i+1]?.received ?? Infinity;
@@ -67,11 +67,14 @@ function summarize(events) {
     delivered.push(end);
     endToEnd.push(end - w.input);
     after.push(end - w.received);
+    submit.push(f.draw - w.received);
+    compositor.push(end - f.draw);
   }
   assert.ok(delivered.length > inputs.length / 2, 'too few camera submissions matched Chrome presentation feedback');
   for (let i=1; i<delivered.length; i++) if (delivered[i] > delivered[i-1]) intervals.push(delivered[i]-delivered[i-1]);
   return {inputs: inputs.length, matched: delivered.length, queueMs: distribution(queue),
     dispatchToPresentationMs: distribution(after), inputToPresentationMs: distribution(endToEnd),
-    presentedGapMs: distribution(intervals)};
+    presentedGapMs: distribution(intervals),
+    ...(shared && {dispatchToCanvasMs: distribution(submit), canvasToPresentationMs: distribution(compositor)})};
 }
 module.exports = {startTrace};
