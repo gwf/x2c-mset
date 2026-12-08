@@ -97,6 +97,13 @@ static void _check_deep_backdrop(const MapSettings &s, const ColorRamp &ramp) {
     }
     if (!frame) _settle(r);
   }
+  Camera interior = centered_camera(w, h, -.5, 0, origin.scale);
+  _require(r.set_view(interior, s, ramp), "could not open interior");
+  r.present(7, .5);
+  for (int i = 0; i < w * h; i++) {
+    cui_color p = r.display[i];
+    _require(p.a == 255 && !(p.r || p.g || p.b), "backdrop smoothing colored a solid interior");
+  }
 }
 
 static void _check_interrupted_preview(const MapSettings &s, const ColorRamp &ramp) {

@@ -131,6 +131,27 @@ void SampleImage.recolor(SampleImage &image, const MapSettings &s, const ColorRa
     }
   }
 }
+// Each backdrop sample stands in for a wide patch. Use nearby sampled
+// colors to estimate that patch, including at the boundary of the grid.
+static void _color_backdrop(SampleImage &image, const MapSettings &s, const ColorRamp &ramp) {
+  image.recolor(s, ramp);
+  if (!image.colors) return;
+  int cols = (image.camera.width + image.step - 1) / image.step;
+  int rows = (image.camera.height + image.step - 1) / image.step;
+  cui_color *lines = malloc((size_t)cols * rows * sizeof *lines);
+  if (!lines) return;
+  defer free(lines);
+  for (int y = 0; y < rows; y++) for (int x = 0; x < cols; x++) {
+    int i = y * cols + x;
+    cui_color left = image.colors[i - (x > 0)], right = image.colors[i + (x + 1 < cols)];
+    lines[i] = _blend(image.colors[i], _blend(left, right, 1, 2), 1, 2);
+  }
+  for (int y = 0; y < rows; y++) for (int x = 0; x < cols; x++) {
+    int i = y * cols + x;
+    cui_color top = lines[i - (y > 0 ? cols : 0)], bottom = lines[i + (y + 1 < rows ? cols : 0)];
+    image.colors[i] = _blend(lines[i], _blend(top, bottom, 1, 2), 1, 2);
+  }
+}
 // Sample the surroundings before a gesture exposes them. Adjacent cameras
 // reuse this grid until they leave its bounds or need a finer scale.
 bool SampleImage.cover(SampleImage &image, const Camera &c, const MapSettings &s, const ColorRamp &ramp) {
@@ -198,7 +219,7 @@ bool SampleImage.cover(SampleImage &image, const Camera &c, const MapSettings &s
       }
     }
   }
-  next.recolor(s, ramp);
+  _color_backdrop(next, s, ramp);
   image.close();
   image = next;
   return true;
@@ -590,7 +611,7 @@ void Raster.recolor(Raster &r, const MapSettings &s, const ColorRamp &ramp) {
   r.projected = false;
   r.settings = s;
   r.ramp = ramp;
-  r.backdrop.recolor(s, ramp);
+  _color_backdrop(r.backdrop, s, ramp);
   for (int i = 0; i < 3; i++) r.history[i].recolor(s, ramp);
   r.preview.recolor(s, ramp);
   r.flight.current.recolor(s, ramp);
