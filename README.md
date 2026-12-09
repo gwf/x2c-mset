@@ -6,7 +6,7 @@ Explore the Mandelbrot set on macOS, on Linux, or in a browser. Each viewer open
 
 [![Mandelbrot set in the mset viewer](docs/viewer.png)](https://flake.org/apps/mset/)
 
-[Open the live viewer and quick guide](https://flake.org/apps/mset/). Choose **Copy embed** below the viewer to put the current view and palette on another website. Choose **About → Copy link** inside the viewer to share a full-page view.
+[Open the live viewer and quick guide](https://flake.org/apps/mset/). Choose **Download snapshot** below the viewer to save the current view as a PNG. Inside **About**, choose **Copy link** to share a full-page view or **Copy embed** to put the interactive viewer on another website.
 
 ## Run a download
 

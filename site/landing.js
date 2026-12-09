@@ -1,8 +1,8 @@
-import {embedMarkup, viewerURL} from './share.js';
+import {viewerURL} from './share.js';
 
 const frame = document.getElementById('viewer');
 const openView = document.getElementById('open-view');
-const status = document.getElementById('status');
+const snapshot = document.getElementById('snapshot');
 const back = document.getElementById('back-view');
 let fragment = location.hash.startsWith('#view=') ? location.hash : '';
 let expanded = new URLSearchParams(location.search).has('full');
@@ -48,8 +48,9 @@ window.addEventListener('hashchange', event => {
   }
 });
 window.addEventListener('message', event => {
-  if (event.source !== frame.contentWindow || event.origin !== location.origin ||
-      typeof event.data?.view !== 'string' || !event.data.view.startsWith('#view=')) return;
+  if (event.source !== frame.contentWindow || event.origin !== location.origin) return;
+  if (event.data?.snapshotReady) snapshot.disabled = false;
+  if (typeof event.data?.view !== 'string' || !event.data.view.startsWith('#view=')) return;
   fragment = currentView();
   openView.href = viewerURL(fragment, true);
   if (expanded || location.hash.startsWith('#view=')) history.replaceState(null, '', fragment);
@@ -60,18 +61,6 @@ openView.addEventListener('click', event => {
   setMode(true);
 });
 back.addEventListener('click', () => setMode(false));
-document.getElementById('embed').addEventListener('click', async () => {
-  // Read at click time as a wheel update can precede delivery of its message.
-  const markup = embedMarkup(currentView());
-  try {
-    await navigator.clipboard.writeText(markup);
-    document.getElementById('copy-fallback').hidden = true;
-    status.textContent = 'Embed code copied.';
-  } catch {
-    const input = document.getElementById('markup');
-    document.getElementById('copy-fallback').hidden = false;
-    input.value = markup;
-    input.select();
-    status.textContent = 'Select and copy the embed code.';
-  }
+snapshot.addEventListener('click', () => {
+  frame.contentDocument.getElementById('download-image').click();
 });
