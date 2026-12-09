@@ -21,6 +21,11 @@ function fragment() {
   return '#view=' + [core._view_real(), core._view_imaginary(), core._view_zoom()].join(',') + '&palette=' + colors;
 }
 
+function syncLink() {
+  const hash = fragment();
+  if (location.hash !== hash) history.replaceState(null, '', hash);
+}
+
 function paint() {
   if (!core._view_present(performance.now() / 1000, fade)) return;
   const at = Number(core._view_pixels());
@@ -99,8 +104,7 @@ function update() {
   slider.value = core._view_slider();
   home.setAttribute('aria-label', core._view_at_home() ? 'Fly back to deepest view' : 'Fly home');
   controls?.refresh();
-  const hash = fragment();
-  if (location.hash !== hash) history.replaceState(null, '', hash);
+  if (!wheelIdle) syncLink();
   dispatch();
 }
 
@@ -113,7 +117,7 @@ function paletteChanged(_palette, values) {
   core.HEAPU8.set(ramp.colors, Number(core._view_colors()));
   new Float32Array(core.HEAPU8.buffer, Number(core._view_positions()), stops).set(ramp.positions);
   core._view_palette(stops, rotation, cycles, saturation, brightness);
-  if (core._view_pixels()) { completed = false; history.replaceState(null, '', fragment()); publish(); }
+  if (core._view_pixels()) { completed = false; syncLink(); publish(); }
 }
 
 function resize() {
@@ -166,7 +170,7 @@ canvas.onwheel = event => {
   event.preventDefault();
   const p = at(event);
   clearTimeout(wheelIdle);
-  wheelIdle = setTimeout(() => { wheelIdle = 0; dispatch(); }, 50);
+  wheelIdle = setTimeout(() => { wheelIdle = 0; syncLink(); dispatch(); }, 50);
   const units = event.deltaMode === 1 ? 1/3 : event.deltaMode === 2 ? 80 : .01;
   core._view_scroll(p.x, p.y, Math.log2(1.2) * Math.max(-240, Math.min(240, -event.deltaY * units)));
   requestView();

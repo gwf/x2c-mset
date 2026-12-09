@@ -500,7 +500,10 @@ static void _reduction_phases(ReductionKernel *table, double width, double smoot
   }
 }
 
-typedef struct ReductionColumn { int first; ReductionKernel phase; } ReductionColumn;
+typedef struct ReductionColumn {
+  int first;
+  int16_t weights[3][8];
+} ReductionColumn;
 
 static unsigned char _reduce_byte(int16_t sum) {
   int value = (sum + 32) >> 6;
@@ -510,11 +513,15 @@ static unsigned char _reduce_byte(int16_t sum) {
 static void _reduce_line(cui_color *output, const cui_color *padded, const ReductionColumn *columns, int w) {
   for (int x = 0; x < w; x++) {
     const unsigned char *p = (const unsigned char *)(padded + columns[x].first);
-    const int16_t *t = columns[x].phase.weight;
+    const ReductionColumn *column = columns + x;
+    // Each eight-byte load contains RGBA for two adjacent taps.
+    int16_t partial[8];
+    for (int lane = 0; lane < 8; lane++)
+      partial[lane] = p[lane] * column->weights[0][lane] +
+                      p[8 + lane] * column->weights[1][lane] +
+                      p[16 + lane] * column->weights[2][lane];
     unsigned char *dest = (unsigned char *)(output + x);
-    for (int c = 0; c < 4; c++)
-      dest[c] = _reduce_byte(p[c] * t[0] + p[4+c] * t[1] + p[8+c] * t[2] +
-                             p[12+c] * t[3] + p[16+c] * t[4] + p[20+c] * t[5]);
+    for (int c = 0; c < 4; c++) dest[c] = _reduce_byte(partial[c] + partial[c + 4]);
   }
 }
 
@@ -535,7 +542,10 @@ static bool _reduce_rows(cui_color *pixels, unsigned char *spacing, int pitch, i
   for (int x = 0; x < w; x++) {
     double at = fmax(0, fmin(cols - 1, x0 + x * width));
     int from = (int)at;
-    columns[x] = (ReductionColumn){from, table[(int)((at - from) * 128 + .5)]};
+    columns[x].first = from;
+    ReductionKernel phase = table[(int)((at - from) * 128 + .5)];
+    for (int k = 0; k < 3; k++) for (int lane = 0; lane < 8; lane++)
+      columns[x].weights[k][lane] = phase.weight[2 * k + lane / 4];
   }
   // Each horizontal row is shared by up to six successive output rows.
   int saved[6] = {-1, -1, -1, -1, -1, -1};

@@ -388,6 +388,35 @@ Native timing used the same 32-tick path as the fidelity replay. Each trial star
 
 The extra filter initially pushed the Chrome out→in p95 presentation gap above 40 ms. Inspection of generated C showed volatile loop counters in the per-pixel work under deferred cleanup. Releasing row buffers explicitly allowed the compiler to optimize those loops. The new regression checks four-pixel bands, alternating pixels, and constant color channels. A second fixture compares full native and Wasm frames on zoom-out and reversal. Exterior-border tests withheld worker replies during pan, zoom-out and both reversals. They found zero black border pixels across 185 changed Chrome frames and 93 native frames.
 
+## Chrome wheel dispatch to presentation
+
+The spike now writes the camera URL after 50 ms without a wheel event. Copy link still reads the live camera. The shared six-tap filter now processes two neighboring RGBA samples at a time. Native and Wasm use the same weights, rounding, clipping and 60 ms motion fade.
+
+We compared the separate browser at `054abc5`, the preceding shared build at `a996b6b`, and this revision. Each trial sent 48 trusted wheel events over 800 ms to headless Chrome at 1536×1024. Each reversal switched direction after event 24. We rotated the three viewers' order across three trials. The table shows median wheel dispatch to Chrome presentation feedback, then the 95th percentile interval between presented camera changes. Each value is the median of three trial statistics, in milliseconds.
+
+| Gesture | Separate latency | Prior shared latency | Revised latency | Separate frame interval, p95 | Prior shared interval, p95 | Revised interval, p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Out | 0.97 | 16.63 | 9.78 | 17.42 | 17.46 | 17.54 |
+| In | 1.32 | 9.25 | 8.83 | 17.89 | 17.94 | 17.52 |
+| Out→in | 1.89 | 16.63 | 12.27 | 18.04 | 18.50 | 21.14 |
+| In→out | 1.13 | 9.59 | 9.47 | 17.66 | 17.48 | 17.39 |
+
+The separate viewer scales cached layers using Canvas `drawImage`. The shared viewer reconstructs the image and aligns the fade from retained sample grids in Wasm. On the prior build, camera projection took a median 4.50 ms on zoom-out and 8.48 ms on out→in. Blending added about 1.1 ms before the canvas upload. The six-tap horizontal pass was the largest part of projection near the original zoom. The separate viewer avoids that pixel loop when moving a cached layer.
+
+The JavaScript call to update the URL took about 0.12 ms. Its larger effect appeared after canvas submission. Two trials paired the old Wasm binary with the revised URL handling. Zoom-out medians were 8.75 and 10.25 ms. The reverse pairing, with the revised Wasm binary and the old URL handling, took 16.39 and 16.65 ms. Changing the canvas upload API alone did not reliably reduce latency. Chrome's compositor and presentation timing varied between runs. The trace establishes the effect of removing the per-event history write, but does not isolate a fixed cost inside Chrome's GPU process.
+
+For the combined change, median zoom-out time to canvas submission moved from 5.97 to 5.78 ms. The subsequent wait for presentation fell from 10.55 to 4.14 ms. On out→in, submission fell from 10.02 to 7.99 ms and the subsequent wait fell from 6.63 to 4.26 ms. Independent medians need not add to the end-to-end median. From the input event timestamp, including Chrome's queue, zoom-out took 33.73 ms on the separate build, 49.08 ms on the prior shared build and 41.59 ms on the revision.
+
+Chrome still presented the revised out→in frames less evenly at the slow end. In the median trial count, 45 of 48 wheel events matched a distinct presented camera, compared with 46 on the preceding shared viewer. The frame interval includes time between those matched presentations. Native offscreen tests measure rendered output and draw time. They exclude physical display latency.
+
+### Image checks
+
+We repeated the 32-tick inward, outward and inward gesture with workers running at four starting views. All 132 captured 256×256 crops matched the preceding shared viewer byte for byte, including both reversal frames. With worker completions and time controlled, 192 full-frame RGBA hashes matched across changes in scale and direction. The fixed-clock replay covered the 40.94× boundary at 1536×1024 and the 349.9-million× scene at 768×512.
+
+At 349.9 million×, outward contrast was 38.94 on the separate browser and 28.23 on both shared builds. At out→in, 11.380% of aligned world positions had a one-frame excursion above 20 RGB levels on the separate browser, compared with 0.759% on both shared builds. The inward reversal measured 0% and 0.125%, respectively. At the coastline, outward contrast was 17.28 and 12.74. Out→in excursions were 4.143% and 0.038%.
+
+The offscreen native replay matched all 66 crops from the preceding shared native build across the 3,169× and 349.9-million× scenes. The interrupted-wheel fixtures also matched native and Wasm pixels. With worker replies withheld, the exterior-border check found zero black pixels across 185 changed Chrome cameras and 146 changed native cameras. The check covered pan, zoom-out and both reversal directions.
+
 ## Remaining differences
 
 The original browser scatters individual high-contrast pixels across 16 waves and refines its offscreen margin. The shared renderer samples wide surroundings during visible refinement and prepares two additional offscreen margins after the visible pixels are complete. The order of refinement and the fade during a reversal still differ. Long interactive sessions, memory pressure, and other browsers remain unverified.

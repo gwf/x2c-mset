@@ -99,6 +99,13 @@ async function replay(browser, url, kind, edges, traceWheel) {
     const presentation = finishTrace ? await finishTrace() : undefined;
     if (presentation && shared) presentation.workerPackets = await page.evaluate(() => packetCounts.at(-1) - packetCounts[0]);
     const {trace, inputStart, black} = await page.evaluate(() => ({trace, inputStart, black}));
+    if (shared) {
+      const linkMatches = await page.evaluate(() => {
+        const link = new URLSearchParams(location.hash.slice(1));
+        return link.get('view') === window.readCamera().join(',');
+      });
+      assert.ok(linkMatches, 'settled URL must reopen the final displayed camera');
+    }
     if (edges) assert.equal(black, 0, "uncolored pixel in the exterior border");
     assert.ok(inputStart !== null && trace.length > 1);
     const [,real,imaginary,zoom] = trace.at(-1);
