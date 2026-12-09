@@ -1,0 +1,116 @@
+// Check the assembled site at its real URL, using only the published browser interface.
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const {createServer} = require('node:http');
+const {chromium} = require('playwright');
+
+async function settled(frame, after = 0) {
+  await frame.waitForFunction(n => performance.getEntriesByName('shared-done').length > n,
+    after, {timeout:60000});
+  assert.equal(await frame.locator('#viewer-error').textContent(), '');
+}
+
+async function image(frame, png) {
+  return frame.evaluate(async bytes => {
+    const canvas = document.querySelector('canvas');
+    const ctx = new OffscreenCanvas(canvas.width,canvas.height).getContext('2d');
+    if (bytes) {
+      const img = await createImageBitmap(new Blob([Uint8Array.from(bytes)], {type:'image/png'}));
+      if (img.width !== canvas.width || img.height !== canvas.height) throw Error('PNG size mismatch');
+      ctx.drawImage(img,0,0);
+    } else {
+      ctx.filter = getComputedStyle(canvas).filter;
+      ctx.drawImage(canvas,0,0);
+    }
+    const pixels = ctx.getImageData(0,0,canvas.width,canvas.height).data;
+    const hash = await crypto.subtle.digest('SHA-256',pixels);
+    return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,'0')).join('');
+  }, png && [...png]);
+}
+
+async function run() {
+  const root = new URL(process.argv[2]);
+  const browser = await chromium.launch({channel:'chrome'});
+  let embed;
+  const host = createServer((req,res) => res.writeHead(200,{'Content-Type':'text/html'}).end(embed));
+  const errors = [];
+  try {
+    const ctx = await browser.newContext({viewport:{width:1100,height:850}});
+    await ctx.grantPermissions(['clipboard-read','clipboard-write'],{origin:root.origin});
+    const landing = await ctx.newPage();
+    landing.on('pageerror', e => errors.push(e.message));
+    landing.on('response', r => {if (r.status() >= 400) errors.push(r.status()+' '+r.url());});
+    assert.equal((await landing.goto(root.href)).status(),200);
+    assert.equal(await landing.locator('h1').innerText(),'mset');
+    assert.equal(await landing.locator('#guide h3').count(),3);
+    const frame = await (await landing.locator('#viewer').elementHandle()).contentFrame();
+    await settled(frame);
+    assert.match(frame.url(), /#view=-0\.5,0,1&palette=/);
+    const box = await landing.locator('#viewer').boundingBox();
+    const count = await frame.evaluate(() => performance.getEntriesByName('shared-done').length);
+    await landing.mouse.move(box.x + box.width * .65, box.y + box.height * .42);
+    await landing.mouse.wheel(0,-120);
+    await frame.waitForFunction(() => Number(new URLSearchParams(location.hash.slice(1)).get('view').split(',')[2]) > 1);
+    await settled(frame,count);
+    const oldPalette = new URL(frame.url()).hash.split('&palette=')[1];
+    await frame.locator('#next').press('Enter');
+    await frame.waitForFunction(old => location.hash.split('&palette=')[1] !== old,oldPalette);
+    await frame.waitForTimeout(650);
+    const state = new URL(frame.url()).hash;
+    const expected = await image(frame);
+    const viewport = await frame.locator('canvas').first().evaluate(c => ({width:c.width,height:c.height}));
+    const copied = () => landing.evaluate(() => navigator.clipboard.readText());
+    await landing.locator('#embed').click();
+    await landing.waitForFunction(() => document.querySelector('#status').textContent.includes('copied'));
+    const markup = await copied();
+    const src = await landing.evaluate(html => new DOMParser().parseFromString(html,'text/html').querySelector('iframe').src, markup);
+    assert.equal(src,new URL('still.html'+state,root).href);
+    await frame.locator('#info').press('Enter');
+    await frame.locator('#copy-link').press('Enter');
+    const link = await copied();
+    assert.equal(link,new URL('still.html?page'+state,root).href);
+    await frame.locator('#copy-embed').press('Enter');
+    assert.equal(await copied(),markup);
+    const pending = landing.waitForEvent('download');
+    await frame.locator('#download-image').press('Enter');
+    const download = await pending;
+    assert.equal(await image(frame,await fs.readFile(await download.path())),expected,'PNG pixels');
+
+    const fresh = await browser.newPage({viewport});
+    assert.equal((await fresh.goto(link)).status(),200);
+    await settled(fresh);
+    assert.equal(new URL(fresh.url()).hash,state);
+    assert.equal(await image(fresh),expected,'shared link pixels');
+    embed = '<!doctype html><style>body{margin:0}iframe{width:100vw;height:100vh}</style>'+markup;
+    await new Promise(resolve => host.listen(0,'127.0.0.1',resolve));
+    await fresh.goto('http://127.0.0.1:'+host.address().port);
+    const child = await (await fresh.locator('iframe').elementHandle()).contentFrame();
+    await settled(child);
+    assert.notEqual(new URL(fresh.url()).origin,new URL(child.url()).origin);
+    assert.equal(await image(child),expected,'cross-origin iframe pixels');
+    await fresh.mouse.move(viewport.width/2,viewport.height/2);
+    await fresh.mouse.wheel(0,-120);
+    await child.waitForFunction(old => location.hash !== old,state);
+    await fresh.close();
+
+    await landing.locator('#open-view').click();
+    await landing.waitForFunction(() => document.fullscreenElement?.id === 'stage');
+    await landing.evaluate(() => document.exitFullscreen());
+    await landing.reload();
+    const overview = await (await landing.locator('#viewer').elementHandle()).contentFrame();
+    await settled(overview);
+    for (const width of [1100,390]) {
+      await landing.setViewportSize({width,height:850});
+      await overview.waitForFunction(() => document.querySelector('canvas').clientWidth === innerWidth);
+      await landing.waitForTimeout(650);
+      assert(await landing.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      if (process.env.MSET_SCREENSHOTS) await landing.screenshot({path:process.env.MSET_SCREENSHOTS+'/'+width+'.png',fullPage:true});
+    }
+    assert.deepEqual(errors,[]);
+    console.log('Verified '+root.href+' — restored camera and palette, identical share/iframe/PNG pixels '+expected+', interactive cross-origin embed, full screen, and responsive guide.');
+  } finally {
+    host.close();
+    await browser.close();
+  }
+}
+run().catch(e => {console.error(e);process.exitCode=1;});

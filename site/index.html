@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#141514">
+<meta name="description" content="Explore the Mandelbrot set in your browser. Pan, zoom, change the palette, and share or embed the view you find.">
+<title>mset — Mandelbrot explorer · flake.org</title>
+<link rel="canonical" href="https://flake.org/apps/mset/">
+<link rel="stylesheet" href="landing.css">
+<header class="wrap masthead">
+  <a class="wordmark" href="/">flake.org</a>
+  <a href="#guide">Quick guide <span aria-hidden="true">↓</span></a>
+</header>
+<main class="wrap">
+  <section aria-labelledby="title">
+    <div class="intro">
+      <h1 id="title">mset</h1>
+      <p>An interactive Mandelbrot explorer.<br>Follow the boundary to see finer detail.</p>
+    </div>
+    <div id="stage" data-viewer-fullscreen>
+      <iframe id="viewer" title="Interactive Mandelbrot explorer" allow="fullscreen; clipboard-write; web-share" allowfullscreen></iframe>
+      <noscript>This explorer requires JavaScript and WebAssembly.</noscript>
+    </div>
+    <div class="tools">
+      <p>Drag to pan <span aria-hidden="true">·</span> Scroll or pinch to zoom</p>
+      <div class="actions">
+        <a id="open-view" href="still.html?page"><span aria-hidden="true">⛶</span> Full screen</a>
+        <button id="embed" type="button"><span aria-hidden="true">&lt;/&gt;</span> Copy embed</button>
+      </div>
+    </div>
+    <div id="copy-fallback" hidden><label for="markup">Copy this iframe into your page</label><textarea id="markup" readonly rows="4"></textarea></div>
+    <div role="status" id="status"></div>
+  </section>
+  <section id="guide" aria-labelledby="guide-title">
+    <h2 id="guide-title">Quick guide</h2>
+    <div class="guide-grid">
+      <section><h3>Find a boundary</h3><p>Point at the edge of the black region and scroll up to zoom in. Drag to follow a filament. Pause to let the fine detail fill in.</p></section>
+      <section><h3>Change the colors</h3><p>Move to the viewer’s lower edge, or tap it, to show the controls. Try the palette arrows, drag the color strip, or open the dials to adjust brightness and saturation.</p></section>
+      <section><h3>Keep a view</h3><p>Open About <span aria-hidden="true">ⓘ</span> in the viewer to copy a link or download a PNG. Copy embed gives you an interactive iframe with your current view and palette.</p></section>
+    </div>
+  </section>
+</main>
+<footer class="wrap"><p>Made by <a href="/">Gary William Flake</a> with <a href="https://x2c-lang.dev/">x2c</a> and WebAssembly.</p><a href="notices.txt">Third-party notices</a></footer>
+<script type="module" src="landing.js"></script>
+</html>

@@ -1,3 +1,4 @@
+import {viewerURL, embedMarkup} from './share.js';
 import defaultPalette from './default-palette.json' with {type: 'json'};
 import createFooter from './footer-ui.js';
 import {paletteWithStops} from './palettes.js';
@@ -71,19 +72,6 @@ export async function mountFooter(viewport, setPalette, viewFragment) {
     wasm._footer_set_view(...view);
     schedule();
   }
-  // Both share forms carry the current view and palette. A link opens the
-  // full-page viewer. Any page that frames still.html shows it in embedded mode.
-  function shareText(name) {
-    const hash = viewFragment();
-    const page = new URL('still.html', location.href);
-    page.search += (page.search ? '&' : '?') + 'page';
-    page.hash = hash;
-    if (name === 'copy-link') return page.href;
-    const frame = new URL('still.html', page);
-    frame.hash = page.hash;
-    return '<iframe src="' + frame.href + '" title="Mandelbrot viewer" width="640" height="427"' +
-      ' style="border:0" allow="fullscreen; clipboard-write; web-share" allowfullscreen></iframe>';
-  }
   // Copy the displayed fractal at its canvas resolution.
   // Encoding synchronously keeps sharing and clipboard writes inside the
   // click, which Safari requires.
@@ -110,7 +98,7 @@ export async function mountFooter(viewport, setPalette, viewFragment) {
   // X's compose window, where the person pastes it.
   const postText = 'A corner of the Mandelbrot set I found. Make your own:';
   function postView() {
-    const file = snapshot(), link = shareText('copy-link');
+    const file = snapshot(), link = viewerURL(viewFragment(), true);
     if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({files: [file]})) {
       navigator.share({files: [file], text: postText + ' ' + link}).catch(() => {});
       return;
@@ -352,7 +340,11 @@ export async function mountFooter(viewport, setPalette, viewFragment) {
   byId('download-image').addEventListener('click', downloadImage);
   byId('post-view').addEventListener('click', postView);
   for (const name of ['copy-link','copy-embed'])
-    byId(name).addEventListener('click', () => navigator.clipboard?.writeText(shareText(name)).catch(() => {}));
+    byId(name).addEventListener('click', () => {
+      const fragment = viewFragment();
+      const text = name === 'copy-link' ? viewerURL(fragment, true) : embedMarkup(fragment);
+      navigator.clipboard?.writeText(text).catch(() => {});
+    });
   const accessible = viewport.querySelector('.accessible');
   accessible.addEventListener('focusin',event => {
     wasm._footer_mirror_focus(elements.indexOf(event.target)); reveal(); schedule();

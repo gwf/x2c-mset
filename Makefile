@@ -16,7 +16,7 @@ X2C := $(X2C_HOME)/bin/x2c
 .DEFAULT_GOAL := build
 PRESET := builds/palette-defaults.x
 SOURCES := mandelbrot.x palettes.x $(PRESET)
-ASSETS := default-palette.json still-embed.html still.html shared.js shared-worker.js project.js footer.js palettes.js PALETTE-LICENSES.txt
+ASSETS := default-palette.json still-embed.html still.html shared.js shared-worker.js project.js footer.js share.js palettes.js PALETTE-LICENSES.txt
 WEB_FILES := $(ASSETS) index.html shared.html footer-ui.js footer-ui.wasm render.js render.wasm
 
 .PHONY: build web web-build serve force-link
@@ -146,12 +146,15 @@ builds/checks/native-render: tests/native-render.x native/workers.x navigation.x
 	  tests/native-render.x native/workers.x navigation.x $(RENDER_SOURCES) builds/obj/native/mac.o -framework JavaScriptCore
 
 
-.PHONY: check dist
+.PHONY: check dist web-dist
 check: native web-build check-native check-footer-shots
 	node tests/viewer.cjs
 	node tests/shared-viewer.cjs
 
-dist: native web-build
+dist: native web-dist
 	mkdir -p builds/dist
 	ditto -c -k --keepParent builds/mset.app "builds/dist/mset-macos-$(shell uname -m).zip"
+
+web-dist: web-build $(APP)/Resources/licenses/PALETTE-LICENSES.txt
+	mkdir -p builds/dist
 	python3 tools/package-web.py "$(STILL_OUTPUT)" "$(APP)/Resources/licenses" builds/dist/mset-web.zip $(WEB_FILES)

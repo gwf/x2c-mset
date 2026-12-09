@@ -1,0 +1,39 @@
+:root { color-scheme:dark; --paper:#141514; --ink:#f2f0e8; --quiet:#b4b5aa; --rule:#363933; --accent:#d4dda5; font:16px/1.55 -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif; background:var(--paper); color:var(--ink) }
+* { box-sizing:border-box }
+body, h1, h2, h3, p { margin:0 }
+.wrap { width:min(1120px,calc(100% - clamp(36px,8vw,112px))); margin-inline:auto }
+a { color:inherit; text-underline-offset:.22em }
+a:hover,button:hover { color:var(--accent) }
+:focus-visible { outline:2px solid var(--accent); outline-offset:4px }
+.masthead, .tools, footer { display:flex; justify-content:space-between; align-items:center; gap:1rem }
+.masthead { padding:16px 0; border-bottom:1px solid var(--rule); font-size:.85rem }
+.masthead a, .actions a { text-decoration:none }
+.wordmark { font:1.35rem Georgia,serif; letter-spacing:-.05em }
+.intro { display:flex; gap:clamp(20px,4vw,56px); align-items:baseline; padding:22px 0 20px }
+h1,h2 { font-family:Georgia,"Times New Roman",serif; font-weight:normal }
+h1 { font-size:clamp(4rem,8vw,7rem); line-height:1; letter-spacing:-.075em }
+.intro p, .tools p, .guide-grid p, footer { color:var(--quiet) }
+.intro p { font-size:clamp(.9rem,1.55vw,1.1rem); line-height:1.45 }
+#stage { position:relative; height:clamp(300px,54svh,620px); overflow:hidden; background:#0a0a0a; border:1px solid var(--rule) }
+#stage:fullscreen { width:100%; height:100%; border:0 }
+iframe { display:block; width:100%; height:100%; border:0 }
+.tools { padding:9px 0; border-bottom:1px solid var(--rule); font-size:.85rem; flex-wrap:wrap }
+.tools p span { padding:0 .3em; color:var(--accent) }
+.actions { display:flex; align-items:center; gap:18px }
+.actions button,.actions a { display:inline-flex; align-items:center; gap:.5rem; font:inherit; color:var(--ink); cursor:pointer; background:none; border:0; padding:8px 0 }
+.actions span { color:var(--accent); font:1rem ui-monospace,monospace }
+.actions button:hover,.actions a:hover { color:var(--accent) }
+#copy-fallback { padding-top:12px } textarea { display:block; width:100%; margin:6px 0; padding:8px; font:inherit }
+#status:not(:empty) { padding:.5rem 0; color:var(--accent); font-size:.85rem }
+#guide { padding:clamp(28px,4vw,52px) 0; scroll-margin-top:16px }
+h2 { font-size:clamp(1.9rem,3vw,2.6rem); line-height:1.2; letter-spacing:-.045em }
+.guide-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:clamp(18px,4vw,64px); margin-top:20px }
+h3 { font-size:1rem; font-weight:600; margin-bottom:6px }
+footer { border-top:1px solid var(--rule); padding:20px 0 28px; font-size:.83rem; flex-wrap:wrap }
+@media(max-width:640px) {
+  .intro { flex-wrap:wrap; gap:8px 22px }
+  .intro p { font-size:.88rem }
+  #stage { height:clamp(270px,48svh,400px) }
+  .tools { gap:0 16px }
+  .guide-grid { grid-template-columns:1fr; gap:16px }
+}

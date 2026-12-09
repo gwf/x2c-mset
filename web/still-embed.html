@@ -15,7 +15,7 @@
   iframe { display: block; width: 100%; aspect-ratio: 3 / 2; box-sizing: border-box;
     border: 1px solid #242428; border-radius: 8px; background: #101012; }
 </style>
-<main><iframe title="Interactive Mandelbrot viewer" allowfullscreen></iframe><button id="resize" aria-label="Resize viewer" title="Drag to resize, or use arrow keys"></button></main>
+<main data-viewer-fullscreen><iframe title="Interactive Mandelbrot viewer" allowfullscreen></iframe><button id="resize" aria-label="Resize viewer" title="Drag to resize, or use arrow keys"></button></main>
 <script type="module">
   const frame = document.querySelector('iframe');
   const host = frame.parentElement, handle = document.querySelector('#resize');

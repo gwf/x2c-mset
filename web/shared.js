@@ -10,7 +10,11 @@ const params = new URLSearchParams(location.search);
 if (parent !== window) viewport.classList.add('embedded');
 else if (params.has('page')) viewport.classList.add('page');
 if (params.has('fullscreen')) viewport.classList.add('expanded');
-const core = await createRenderer();
+const core = await createRenderer().catch(error => {
+  document.getElementById('viewer-error').textContent =
+    'The viewer could not start. Try reloading in a current version of Chrome with WebAssembly enabled.';
+  throw error;
+});
 let projector, projecting = false, newPass = false, cachedDraws = 0;
 if (!params.has('software')) {
   try { projector = createProjector(core); }
@@ -37,7 +41,7 @@ function syncLink() {
   const hash = fragment();
   if (location.hash === hash) return;
   history.replaceState(null, '', hash);
-  if (parent !== window) parent.postMessage({view: hash}, location.origin);
+  if (window.frameElement) parent.postMessage({view: hash}, location.origin);
 }
 
 function paint() {
@@ -247,7 +251,7 @@ canvas.onwheel = event => {
 };
 slider.oninput = () => { core._view_depth(slider.valueAsNumber); update(); };
 // The embedding page owns the viewer frame, including its resize control.
-const fullscreenTarget = window.frameElement?.closest('main') ?? viewport;
+const fullscreenTarget = window.frameElement?.closest('[data-viewer-fullscreen]') ?? viewport;
 const fullscreenDocument = fullscreenTarget.ownerDocument;
 function syncFullscreen() {
   const native = fullscreenDocument.fullscreenElement === fullscreenTarget;

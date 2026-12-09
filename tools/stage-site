@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+"""Build a tagged release and stage only its public files under apps/mset/."""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+import tempfile
+from zipfile import ZipFile
+
+
+def stage(source, destination):
+    with ZipFile(source / 'builds/dist/mset-web.zip') as archive:
+        notices = []
+        for item in archive.namelist():
+            path = Path(item).relative_to('mset-web')
+            if path.parts[0] == 'licenses':
+                notices.extend([str(path), archive.read(item).decode('utf-8'), ''])
+            elif path.name not in {'index.html', 'serve.py', 'shared.html', 'still-embed.html'}:
+                (destination / path).write_bytes(archive.read(item))
+        (destination / 'notices.txt').write_text('\n'.join(notices))
+    for name in ['index.html', 'landing.css', 'landing.js']:
+        shutil.copyfile(source / 'site' / name, destination / name)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('tag')
+    parser.add_argument('site_root', type=Path)
+    args = parser.parse_args()
+    site = args.site_root.resolve()
+    if (site / 'CNAME').read_text().strip() != 'flake.org':
+        parser.error('Expected the flake.org site root.')
+    repo = Path(__file__).resolve().parents[1]
+    commit = subprocess.check_output(
+        ['git', 'rev-parse', '--verify', f'refs/tags/{args.tag}^{{commit}}'], cwd=repo, text=True).strip()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        source, public = root / 'source', root / 'public'
+        source.mkdir()
+        public.mkdir()
+        snapshot = root / 'source.tar'
+        subprocess.run(['git', 'archive', '-o', snapshot, commit], cwd=repo, check=True)
+        with tarfile.open(snapshot) as tree:
+            tree.extractall(source, filter='data')
+        env = os.environ.copy()
+        env.setdefault('EM_CACHE', str(repo / 'builds/em-cache'))
+        subprocess.run(['make', 'web-dist'], cwd=source, env=env, check=True)
+        stage(source, public)
+        target = site / 'apps/mset'
+        if target.resolve() != target:
+            parser.error('The publication directory must be inside the flake.org checkout.')
+        target.mkdir(parents=True, exist_ok=True)
+        subprocess.run(['rsync', '-a', '--delete', f'{public}/', f'{target}/'], check=True)
+        print(f'Staged {args.tag} ({commit}) in {target}')
