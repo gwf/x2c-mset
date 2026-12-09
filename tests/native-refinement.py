@@ -58,7 +58,7 @@ def measure(binary, case):
 results = []
 with tempfile.TemporaryDirectory(prefix="mset-refinement-") as temp:
     binaries = {name: build(Path(temp) / name, rev) for name, rev in
-                [("six", args.baseline), ("candidate", args.candidate)]}
+                [("baseline", args.baseline), ("candidate", args.candidate)]}
     for pair in range(args.pairs):
         for case, name in enumerate(cases):
             hashes = set()

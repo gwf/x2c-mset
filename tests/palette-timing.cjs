@@ -10,9 +10,7 @@ async function measure(browser, address) {
     url.searchParams.set('test', '');
     url.hash = 'view=-0.738,0.135,16&palette=1740915533,0,3,3,67,144,118';
     await page.goto(url.href);
-    await page.waitForFunction(() => window.sharedViewer
-      ? sharedViewer.stats().completed && !sharedViewer.stats().pendingWorkers
-      : performance.getEntriesByName('still-done').length);
+    await page.waitForFunction(() => window.sharedViewer?.stats().completed && !sharedViewer.stats().pendingWorkers);
     await page.waitForTimeout(750);
     await page.locator('#tray').evaluate(button => button.click());
     const cdp = await page.context().newCDPSession(page);

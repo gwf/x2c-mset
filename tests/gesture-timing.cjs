@@ -9,25 +9,17 @@ const boundary = [-.5190637251986551, .47663772949624233];
 const baselineZoom = 40.93833443467833;
 
 async function replay(browser, url, kind, edges, traceWheel) {
-  const html = await fetch(url);
-  const shared = (await html.text()).includes('src="./shared.js');
-  const script = shared ? 'shared' : 'still';
   const page = await browser.newPage({viewport: {width: 768, height: 512}, deviceScaleFactor: 2});
   try {
     // Observe the camera drawn to the canvas. The URL can lead the display.
-    await page.route('**/' + script + '.js*', async route => {
+    await page.route('**/shared.js*', async route => {
       const response = await route.fetch();
       let body = await response.text();
-      if (shared) {
-        body = afterSoftwarePaint(body, 'window.drawn = [core._view_real(), core._view_imaginary(), core._view_zoom()];' +
-          (traceWheel ? ' window.markCamera?.(core._view_zoom());' : ''));
-        body = body.replace('    cachedDraws++;', '    cachedDraws++; window.drawn = [core._view_real(), core._view_imaginary(), core._view_zoom()];' +
-          (traceWheel ? ' window.markCamera?.(core._view_zoom());' : ''));
-        body += '\nwindow.readCamera = () => window.drawn; window.targetZoom = () => core._view_zoom();';
-      } else {
-        if (traceWheel) body = body.replaceAll('displayedCamera = view;', 'displayedCamera = view; window.markCamera?.(homeScale / view.scale);');
-        body += '\nwindow.targetZoom = () => homeScale / camera.scale; window.readCamera = () => displayedCamera && [(displayedCamera.left + width/2) * displayedCamera.scale, -(displayedCamera.top + height/2) * displayedCamera.scale, homeScale / displayedCamera.scale];';
-      }
+      body = afterSoftwarePaint(body, 'window.drawn = [core._view_real(), core._view_imaginary(), core._view_zoom()];' +
+        (traceWheel ? ' window.markCamera?.(core._view_zoom());' : ''));
+      body = body.replace('    cachedDraws++;', '    cachedDraws++; window.drawn = [core._view_real(), core._view_imaginary(), core._view_zoom()];' +
+        (traceWheel ? ' window.markCamera?.(core._view_zoom());' : ''));
+      body += '\nwindow.readCamera = () => window.drawn; window.targetZoom = () => core._view_zoom();';
       await route.fulfill({response, body});
     });
     const pan = kind === 'pan';
@@ -43,10 +35,10 @@ async function replay(browser, url, kind, edges, traceWheel) {
     });
     const start = pan || edges ? [-1.6, .8, 32] : [...boundary, outward ? baselineZoom : baselineZoom / 8];
     url.searchParams.set('page', '');
-    if (traceWheel || shared) url.searchParams.set('test', '');
+    url.searchParams.set('test', '');
     url.hash = 'view=' + start + '&palette=' + palette;
     await page.goto(String(url));
-    await page.waitForFunction(name => window.readCamera?.() && performance.getEntriesByName(name + '-done').length, script);
+    await page.waitForFunction(() => window.readCamera?.() && performance.getEntriesByName('shared-done').length);
     await page.waitForTimeout(550);
     const origin = await page.evaluate(() => readCamera());
     const canvas = await page.locator('canvas').first().evaluate(c => [c.width, c.height]);
@@ -84,7 +76,7 @@ async function replay(browser, url, kind, edges, traceWheel) {
       requestAnimationFrame(frame);
     }, edges);
     const session = await page.context().newCDPSession(page);
-    const finishTrace = traceWheel ? await startTrace(session, page, shared) : null;
+    const finishTrace = traceWheel ? await startTrace(session, page) : null;
     const x = pan ? 115 : 384;
     const mouse = options => session.send('Input.dispatchMouseEvent', {x, y: 256, ...options});
     await mouse({type: 'mouseMoved'});
@@ -100,15 +92,13 @@ async function replay(browser, url, kind, edges, traceWheel) {
     if (pan) await mouse({type: 'mouseReleased', x: x + 528, button: 'left', clickCount: 1});
     await page.waitForTimeout(600);
     const presentation = finishTrace ? await finishTrace() : undefined;
-    if (presentation && shared) presentation.workerPackets = await page.evaluate(() => packetCounts.at(-1) - packetCounts[0]);
+    if (presentation) presentation.workerPackets = await page.evaluate(() => packetCounts.at(-1) - packetCounts[0]);
     const {trace, inputStart, black} = await page.evaluate(() => ({trace, inputStart, black}));
-    if (shared) {
-      const linkMatches = await page.evaluate(() => {
-        const link = new URLSearchParams(location.hash.slice(1));
-        return link.get('view') === window.readCamera().join(',');
-      });
-      assert.ok(linkMatches, 'settled URL must reopen the final displayed camera');
-    }
+    const linkMatches = await page.evaluate(() => {
+      const link = new URLSearchParams(location.hash.slice(1));
+      return link.get('view') === window.readCamera().join(',');
+    });
+    assert.ok(linkMatches, 'settled URL must reopen the final displayed camera');
     if (edges) assert.equal(black, 0, "uncolored pixel in the exterior border");
     assert.ok(inputStart !== null && trace.length > 1);
     const [,real,imaginary,zoom] = trace.at(-1);
@@ -128,7 +118,7 @@ async function replay(browser, url, kind, edges, traceWheel) {
     assert.ok(Math.abs(zoom / end[2] - 1) < 1e-7);
     const intervals = trace.slice(1).map((row,i) => row[0]-trace[i][0]).sort((a,b) => a-b);
     const quantile = q => intervals[Math.ceil(q*intervals.length)-1];
-    const cachedDraws = shared && !url.searchParams.has('software') ? await page.evaluate(() => sharedViewer.stats().cachedDraws) : undefined;
+    const cachedDraws = !url.searchParams.has('software') ? await page.evaluate(() => sharedViewer.stats().cachedDraws) : undefined;
     console.log(JSON.stringify({viewer: url.origin + url.pathname, kind, edges, presentation, cachedDraws, cameras: trace.length, medianMs: quantile(.5),
       p95Ms: quantile(.95), firstMs: trace[0][0]-inputStart, lastMs: trace.at(-1)[0]-inputStart}));
   } finally { await page.close(); }

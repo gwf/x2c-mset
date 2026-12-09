@@ -10,7 +10,7 @@ Explore the Mandelbrot set in a native macOS window or a browser. Each viewer op
 
 Download the native app or the static web viewer from the [private releases](https://github.com/gwf/x2c-mset/releases).
 
-- **macOS.** Unzip the native download and open `mset.app`. The executable inside the bundle is named `mset`. The private preview uses an ad hoc signature.
+- **macOS.** Unzip the native download and open `mset.app`. The executable inside the bundle is named `mset`. The app is ad hoc signed.
 - **Browser.** Unzip `mset-web.zip`. From the extracted `mset-web` folder, run `python3 serve.py --open`. This starts a local server and opens one tab. Press Control-C to stop it.
 
 ## Run from source
@@ -22,7 +22,7 @@ With the toolchain installed, run either command from the repository root.
 | `make web` | Build the Wasm viewer, start the loopback server on port 4416, and open one tab in the default browser. |
 | `make run` | Build and launch the native x2cui application on macOS. |
 
-`make native` builds `builds/mset.app` and the command-line entry point `builds/mset`. The native app uses the x2c orbit sampler, palette coloring, and footer. It evaluates the shared palette generator with the system JavaScriptCore framework. Rendering and input run locally without a web server.
+`make native` builds `builds/mset.app` and the command-line entry point `builds/mset`. Native refinement uses up to two sampling batches while the camera moves. After 50 ms without a camera change, it can use one batch per available logical core.
 
 `make web-build` writes the static viewer to `builds/viewer/`. Serve this directory over HTTP. Its index opens the landing page. Open `still-embed.html` for the resizable viewer. Native and Wasm use the same x2c renderer for sampling, refinement, and palette arithmetic. Chrome caches settled palette indices on the GPU for brightness and saturation changes. Open `?full` for the full-page view. Back to mset or Escape returns to the guide with the current camera and palette. The viewer uses WebAssembly Memory64, Web Workers, and WebGL 2. We test with Chrome.
 
@@ -56,14 +56,10 @@ make check
 make dist
 ```
 
-The checks exercise native sampling after interrupted pans, deep zoom, native/Wasm pixel equality, palette controls, saved links, a cross-origin iframe, exported PNG pixels, and the desktop social-post payload. The footer checks compare eight images against the frozen references. To compare browser navigation pixels with a separately running prototype, pass its origin as `BASELINE_URL` to `make check`.
+The checks exercise native sampling after interrupted pans, deep zoom, native/Wasm pixel equality, palette controls, saved links, a cross-origin iframe, exported PNG pixels, and the desktop social-post payload. The footer checks compare eight reference images. To benchmark native refinement and gesture frame times against another revision, run `python3 tests/native-refinement.py <revision>`.
 
 `make dist` writes the macOS app and static web ZIPs to `builds/dist/`. Each includes third-party notices. `make serve` runs the source build without opening a browser.
 
 ### Publish the hosted viewer
 
-Run `tools/stage-site v0.1.0 /path/to/gwf.github.io` to stage the tagged release under `apps/mset/` in the flake.org checkout. For a new release, use its tag. Review and commit that directory, then push the site commit. After GitHub Pages deploys, run `node tests/site.cjs https://flake.org/apps/mset/` to verify the public viewer, shared views, embeds, and PNG export.
-
-## Baseline
-
-Tag `mset-baseline` preserves the exact `mandelbrot/` tree from [gwf/x2c-ux at ba2033a](https://github.com/gwf/x2c-ux/commit/ba2033afa973201c8d0aad7d5026ea9478dc95cf), including its historical experiment notes and benchmarks. The source repository is private. The project license decision is deferred until a public source release.
+Run `tools/stage-site <release-tag> /path/to/gwf.github.io` to stage the tagged release under `apps/mset/` in the flake.org checkout. Review and commit that directory, then push the site commit. After GitHub Pages deploys, run `node tests/site.cjs https://flake.org/apps/mset/` to verify the public viewer, shared views, embeds, and PNG export.

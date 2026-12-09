@@ -146,7 +146,6 @@ async function pixelHash(frame) {
     await browser.close();
     browser = null;
     const args = ['tests/footer-browser.cjs',root.slice(0,-1)];
-    if (process.env.BASELINE_URL) args.push(process.env.BASELINE_URL);
     const footer = await execFile(process.execPath,args);
     process.stdout.write(footer.stdout);
   } finally {

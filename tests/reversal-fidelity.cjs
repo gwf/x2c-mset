@@ -1,10 +1,8 @@
-// Replay a small in/out/in wheel gesture at the deep filament. The optional
-// controls remove one operation from the served original viewer for comparison.
+// Measure wheel reversals during refinement.
 const assert = require('node:assert/strict');
 const {chromium} = require('playwright');
 const args = process.argv.slice(2), urls = args.filter(a => !a.startsWith('--'));
 assert.ok(urls.length, 'Supply at least one still.html or shared.html URL');
-const hold = args.includes('--hold-refinement'), omit = args.includes('--omit-overlay');
 const interrupt = args.includes('--interrupt'), timing = args.includes('--timing'), exterior = args.includes('--edges');
 const cycles = Number(args.find(s => s.startsWith('--cycles='))?.slice(9) ?? 1);
 assert.ok(Number.isInteger(cycles) && cycles>=1 && (cycles===1 || (interrupt && timing)),
@@ -16,9 +14,6 @@ const palette = '1740915533,0,3,3,67,144,118';
 
 async function replay(browser, address) {
   const url = new URL(address);
-  const html = await fetch(url);
-  const shared = (await html.text()).includes('src="./shared.js');
-  assert.ok(!shared || !(omit || hold), 'The ablation switches apply to the original viewer');
   url.searchParams.set('test','');
   url.searchParams.set('page','');
   url.hash = 'view=' + center + '&palette=' + palette;
@@ -51,44 +46,29 @@ async function replay(browser, address) {
         }
       };
     });
-    const file = shared ? 'shared' : 'still';
-    await page.route('**/'+file+'.js*', async route => {
+    await page.route('**/shared.js*', async route => {
       const response = await route.fetch();
       let body = await response.text();
       function replace(before, after) {
         assert.ok(body.includes(before), 'Missing observation point: '+before);
         body = body.replace(before, after);
       }
-      if (shared) {
-        const mark = `window.readCamera = () => {
-          const s=Math.max(4/canvas.width,3/canvas.height)/core._view_zoom();
-          return [Math.round(core._view_real()/s-canvas.width/2),Math.round(-core._view_imaginary()/s-canvas.height/2),s];
-        }; window.drawnCamera = readCamera(); window.markCamera?.(core._view_zoom());`;
-        body = afterSoftwarePaint(body, mark);
-        if (!url.searchParams.has('software')) replace('cachedDraws++;', 'cachedDraws++;'+mark);
-        // The shared raster reports the next pitch. A transition to four means
-        // that the eight-pixel grid has just been published.
-        if (interrupt) replace('core._view_accept();',
-          'core._view_accept(); if(!projecting)window.passPublished(Math.max(4/canvas.width,3/canvas.height)/core._view_zoom(),2*core._view_step());');
-        body += '\nwindow.cameraRead = () => window.drawnCamera; window.targetZoom=()=>core._view_zoom();';
-      } else {
-        if (interrupt) replace("    performance.mark(step === 1 ?", "    window.passPublished(view.scale,step); performance.mark(step === 1 ?");
-        if (timing) body=body.replaceAll('displayedCamera = view;', 'displayedCamera = view;window.markCamera?.(homeScale/view.scale);');
-        body+='\nwindow.targetZoom=()=>homeScale/camera.scale;';
-        if (cycles>1) body+='\nwindow.settledAtCamera=()=>!activeFade && cache.includes(visibleView) && sameView(visibleView.view,camera);';
-        if (hold) replace('} else if (!navigationFrame) navigationFrame = requestAnimationFrame(() => {',
-          `} else if (wheel && !pointers.size) {
-            cancelAnimationFrame(navigationFrame); navigationFrame=0;
-            panIdleTimer=setTimeout(()=>render(),100);
-          } else if (!navigationFrame) navigationFrame = requestAnimationFrame(() => {`);
-        if (omit) replace('paintFade(screen, view, now);', '{}');
-        body += '\nwindow.cameraRead=()=>displayedCamera && [displayedCamera.left,displayedCamera.top,displayedCamera.scale];';
-      }
+      const mark = `window.readCamera = () => {
+        const s=Math.max(4/canvas.width,3/canvas.height)/core._view_zoom();
+        return [Math.round(core._view_real()/s-canvas.width/2),Math.round(-core._view_imaginary()/s-canvas.height/2),s];
+      }; window.drawnCamera = readCamera(); window.markCamera?.(core._view_zoom());`;
+      body = afterSoftwarePaint(body, mark);
+      if (!url.searchParams.has('software')) replace('cachedDraws++;', 'cachedDraws++;'+mark);
+      // The shared raster reports the next pitch. A transition to four means
+      // that the eight-pixel grid has just been published.
+      if (interrupt) replace('core._view_accept();',
+        'core._view_accept(); if(!projecting)window.passPublished(Math.max(4/canvas.width,3/canvas.height)/core._view_zoom(),2*core._view_step());');
+      body += '\nwindow.cameraRead = () => window.drawnCamera; window.targetZoom=()=>core._view_zoom();';
       await route.fulfill({response,body});
     });
     await page.goto(url.href);
-    await page.waitForFunction(file => window.cameraRead?.() && performance.getEntriesByName(file+'-done').length &&
-      (file==='still' || !sharedViewer.stats().pendingWorkers), file, {timeout:120000});
+    await page.waitForFunction(() => window.cameraRead?.() && performance.getEntriesByName('shared-done').length &&
+      !sharedViewer.stats().pendingWorkers, null, {timeout:120000});
     await page.waitForTimeout(550);
     await page.evaluate(() => {
       const canvas = document.querySelector('canvas'), ctx = new OffscreenCanvas(256,256).getContext('2d',{willReadFrequently:true});
@@ -102,7 +82,7 @@ async function replay(browser, address) {
       };
     });
     const session = await page.context().newCDPSession(page);
-    const finish = timing ? await startTrace(session,page,shared) : null;
+    const finish = timing ? await startTrace(session,page) : null;
     let scale = await page.evaluate(t => t ? cameraRead()[2] : capture(), timing);
     const turns = [];
     let blackEdges = 0;
@@ -111,12 +91,11 @@ async function replay(browser, address) {
       const i=event%32;
       if (!i && event) {
         await page.waitForTimeout(550);
-        await page.waitForFunction(({file,initialScale}) => {
+        await page.waitForFunction(initialScale => {
           if (Math.abs(cameraRead()[2]/initialScale-1)>1e-12) return false;
-          if (file==='still') return settledAtCamera();
           const s=sharedViewer.stats();
           return s.completed && !s.fading && !s.pendingWorkers;
-        }, {file,initialScale}, {timeout:120000});
+        }, initialScale, {timeout:120000});
       }
       const turn = interrupt && (i===7 || i===23);
       if (turn) await page.evaluate(old => {window.turnPass=null;window.arm=old;},scale);
@@ -153,7 +132,7 @@ async function replay(browser, address) {
       const {contrast,excursions}=gestureFidelity(framesRead);
       return {contrast:[contrast[8],contrast[24]], excursions, cachedDraws:window.sharedViewer?.stats().cachedDraws};
     });
-    console.log(JSON.stringify({viewer:address, hold, omit, turns, ...(exterior && {blackEdges}), ...metrics}));
+    console.log(JSON.stringify({viewer:address, turns, ...(exterior && {blackEdges}), ...metrics}));
   } finally { await page.close(); }
 }
 (async()=>{

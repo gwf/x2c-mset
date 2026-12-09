@@ -1,4 +1,4 @@
-// Exercise the built viewer and optionally compare a separately served frozen prototype.
+// Exercise the Wasm viewer and compare its rendered pixels with native.
 const assert = require('node:assert/strict');
 const {spawn} = require('node:child_process');
 const {createHash} = require('node:crypto');
@@ -269,44 +269,21 @@ async function main() {
         }
       } finally { await margin.close(); }
     }
-    for (const [label, url] of [
-      ['default', root + 'still.html'],
-      ...(process.env.BASELINE_URL ? [['frozen', process.env.BASELINE_URL + '/still.html']] : []),
-    ]) {
-      const shared = label === 'default';
-      await page.setViewportSize({width:320,height:240});
-      const settled = async () => {
-        if (shared) return done();
-        await page.waitForFunction(() => performance.getEntriesByName('still-done').length &&
-          !mandelbrotPalette.diagnostics().fading);
-      };
-      await page.goto(url + '?test&page&fade=0' + fixture);
-      async function settlePalette() {
-        await settled();
-        if (shared) return;
-        // Reopening the frozen viewer preserves its camera but drops its palette fragment.
-        await page.evaluate(() => {
-          mandelbrotPalette.setPalette({seed:42,stops:6,cycles:4,phase:270,contrast:100});
-          document.querySelector('canvas').style.filter = 'saturate(50%) brightness(120%)';
-        });
-        await page.waitForFunction(() => !mandelbrotPalette.diagnostics().palettePending);
-      }
-      await settlePalette();
-      assert.equal(await digest(page), first, label + ' direct 16x');
-      await page.mouse.move(160,120);
-      const start = await page.evaluate(() => location.hash);
-      await page.mouse.wheel(0,200);
-      await page.waitForFunction(old => location.hash !== old, start);
-      await settled();
-      const pathHash = await digest(page);
-      const landed = page.url();
-      await page.goto('about:blank');
-      await page.goto(landed);
-      await settlePalette();
-      const coldHash = await digest(page);
-      console.log(label, 'noninteger zoom-out matches fresh reopen:', pathHash === coldHash);
-      if (shared) assert.equal(pathHash, coldHash);
-    }
+    await page.setViewportSize({width:320,height:240});
+    await page.goto(root + 'still.html?test&page&fade=0' + fixture);
+    await done();
+    assert.equal(await digest(page), first, 'direct 16x');
+    await page.mouse.move(160,120);
+    const start = await page.evaluate(() => location.hash);
+    await page.mouse.wheel(0,200);
+    await page.waitForFunction(old => location.hash !== old, start);
+    await done();
+    const pathHash = await digest(page);
+    const landed = page.url();
+    await page.goto('about:blank');
+    await page.goto(landed);
+    await done();
+    assert.equal(await digest(page), pathHash, 'noninteger zoom-out matches fresh reopen');
   } finally {
     if (browser) await browser.close();
     server.kill();

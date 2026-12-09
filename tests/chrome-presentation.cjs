@@ -9,7 +9,7 @@ function afterSoftwarePaint(source, observation) {
   return source.replace(paint, (_, body) => body + observation + '\n}');
 }
 
-async function startTrace(cdp, page, shared) {
+async function startTrace(cdp, page) {
   const events = [];
   await page.evaluate(() => {
     let sequence = 0;
@@ -34,7 +34,7 @@ async function startTrace(cdp, page, shared) {
     const complete = new Promise(resolve => cdp.once('Tracing.tracingComplete', resolve));
     await cdp.send('Tracing.end');
     const {stream} = await complete;
-    if (!traceFile) return summarize(events, shared, selected);
+    if (!traceFile) return summarize(events, selected);
 
     // Keep the original bytes. Several surface and display IDs exceed JavaScript's safe integer range.
     const chunks = [];
@@ -48,11 +48,11 @@ async function startTrace(cdp, page, shared) {
     const compressed = Buffer.concat(chunks);
     require('node:fs').writeFileSync(traceFile, compressed);
     const data = JSON.parse(require('node:zlib').gunzipSync(compressed));
-    return summarize(data.traceEvents, shared, selected, traceFile);
+    return summarize(data.traceEvents, selected, traceFile);
   };
 }
 
-function summarize(events, shared, selected, traceFile) {
+function summarize(events, selected, traceFile) {
   const marks = events.filter(e => e.name.startsWith('mset-')).sort((a,b) => a.ts - b.ts);
   const {pid, tid} = marks[0];
   const main = events.filter(e => e.pid === pid && e.tid === tid).sort((a,b) => a.ts - b.ts);
@@ -110,6 +110,6 @@ function summarize(events, shared, selected, traceFile) {
   return {...(traceFile && {traceFile, windows}), ...(selected.length && {selectedMs, selectedStages}), inputs: inputs.length, matched: delivered.length, queueMs: distribution(queue),
     dispatchToPresentationMs: distribution(after), inputToPresentationMs: distribution(endToEnd),
     presentedGapMs: distribution(intervals),
-    ...(shared && {dispatchToCanvasMs: distribution(submit), canvasToPresentationMs: distribution(compositor)})};
+    dispatchToCanvasMs: distribution(submit), canvasToPresentationMs: distribution(compositor)};
 }
 module.exports = {startTrace, afterSoftwarePaint};
