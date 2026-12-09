@@ -35,6 +35,8 @@ h2 { font-size:clamp(1.9rem,3vw,2.6rem); line-height:1.2; letter-spacing:-.045em
 .guide-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:clamp(18px,4vw,64px); margin-top:20px }
 h3 { font-size:1rem; font-weight:600; margin-bottom:6px }
 .install { margin:10px 0 0; padding-left:1.45em; color:var(--quiet); font-size:.9rem }
+.source { margin-top:24px }
+.source p { color:var(--quiet); font-size:.9rem }
 .install strong { color:var(--ink) }
 .install li + li { margin-top:3px }
 .install code { color:var(--ink); overflow-wrap:anywhere }

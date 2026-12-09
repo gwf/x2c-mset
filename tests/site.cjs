@@ -53,6 +53,8 @@ async function run() {
       assert.equal(await download.getAttribute('aria-describedby'),await steps.getAttribute('id'));
       assert.equal(await steps.locator('li').count(),3);
     }
+    const source = install.locator('section').filter({has:landing.getByRole('heading',{name:'Get the source'})});
+    assert.equal(await source.getByRole('link').getAttribute('href'),'https://github.com/gwf/x2c-mset');
     const frame = await (await landing.locator('#viewer').elementHandle()).contentFrame();
     await settled(frame);
     assert.match(frame.url(), /#view=-0\.5,0,1&palette=/);
