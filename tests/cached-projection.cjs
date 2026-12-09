@@ -1,8 +1,6 @@
 // Compare the first wheel burst, the handoff at rest, and input during refinement.
 const assert = require('node:assert/strict');
 const {chromium} = require('playwright');
-const base = process.argv[2];
-assert.ok(base, 'Supply a local shared.html URL');
 
 async function pixels(page) {
   const hash = await page.evaluate(async () => {
@@ -16,10 +14,9 @@ const settled = page => page.waitForFunction(() => {
   const s = window.sharedViewer?.stats();
   return s?.completed && !s.pendingWorkers && !s.fading;
 });
-async function main() {
-  const browser = await chromium.launch({channel:'chrome'});
+async function checkCachedProjection(browser, base) {
+  const page = await browser.newPage({viewport:{width:640,height:400}});
   try {
-    const page = await browser.newPage({viewport:{width:640,height:400}});
     // Withhold real worker replies until the next camera has been requested.
     await page.addInitScript(() => {
       const pending = [];
@@ -31,6 +28,10 @@ async function main() {
         constructor(...args) {
           super(...args);
           this.addEventListener('message', event => {
+            if (window.stopAtPass && window.sharedViewer?.stats().step === window.stopAtPass) {
+              window.hold = true;
+              window.stopAtPass = false;
+            }
             if (!window.hold) return;
             event.stopImmediatePropagation();
             pending.push(() => this.dispatchEvent(new MessageEvent('message', {data:event.data})));
@@ -50,6 +51,28 @@ async function main() {
     await settled(page);
     assert.equal(await pixels(page), original, 'inverse wheel restores the settled grid');
 
+    // Pause a real worker stream at a partial pass. Capture the first reverse
+    // frame in the wheel event, before any worker can repair missing detail.
+    for (const delta of [24, -24]) {
+      await page.evaluate(() => { window.stopAtPass = 4; });
+      await page.mouse.wheel(0,delta);
+      await page.waitForFunction(() => window.hold && sharedViewer.stats().pendingWorkers);
+      const before = await page.evaluate(() => {
+        window.addEventListener('wheel', () => {
+          const c = document.querySelector('canvas');
+          window.firstReverse = c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+        }, {once:true});
+        return sharedViewer.stats().cachedDraws;
+      });
+      await page.mouse.wheel(0,-delta);
+      await page.waitForFunction(n => window.firstReverse && sharedViewer.stats().cachedDraws > n, before);
+      const digest = await page.evaluate(async () =>
+        Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', window.firstReverse))));
+      assert.equal(Buffer.from(digest).toString('hex'), original, 'first reversing wheel must restore the fine grid');
+      await page.evaluate(() => { window.firstReverse = null; releaseReplies(); });
+      await settled(page);
+    }
+
     await page.evaluate(() => {
       window.hold = true;
       sharedViewer.seek(-.738,.135,24);
@@ -58,8 +81,7 @@ async function main() {
     const before = await page.evaluate(() => sharedViewer.stats().cachedDraws);
     await page.mouse.wheel(0,16);
     await page.mouse.wheel(0,-8);
-    assert.equal(await page.evaluate(() => sharedViewer.stats().cachedDraws), before,
-      'a projected settled frame must not replace active refinement');
+    await page.waitForFunction(n => sharedViewer.stats().cachedDraws >= n + 2, before);
     await page.evaluate(() => releaseReplies());
     await settled(page);
     const after = await pixels(page), link = page.url();
@@ -78,7 +100,48 @@ async function main() {
     await page.mouse.wheel(0,16);
     await settled(page);
     assert.equal(await pixels(page), deep, 'deep reversal must return to the same pixel grid');
-    console.log('Checked deep reversal, cached input, inverse wheel, interrupted refinement and settled RGBA against software.');
-  } finally { await browser.close(); }
+    // Start cold and retain only a two-pixel grid. Compare its overlap after
+    // moving away and back, so exact-history restoration cannot mask a loss.
+    await page.addInitScript(() => { window.stopAtPass = 1; });
+    await page.goto(start.replace('?layers&', '?layers&fade=0&'));
+    await page.waitForFunction(() => window.hold && sharedViewer.stats().step === 1);
+    await page.evaluate(async () => {
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      window.readPixels = () => {
+        const c = document.querySelector('canvas');
+        return c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+      };
+      window.partial = readPixels();
+    });
+    await page.mouse.move(160,120);
+    for (const delta of [24,-24]) {
+      const count = await page.evaluate(() => sharedViewer.stats().cachedDraws);
+      await page.mouse.wheel(0,delta);
+      await page.waitForFunction(n => sharedViewer.stats().cachedDraws > n, count);
+      await page.mouse.wheel(0,-delta);
+      await page.waitForFunction(n => sharedViewer.stats().cachedDraws > n+1, count);
+      const difference = await page.evaluate(() => {
+        const p = readPixels(), q = window.partial;
+        let error = 0, worst = 0;
+        for (let i = 0; i < p.length; i++) {
+          const d = Math.abs(p[i] - q[i]);
+          error += d;
+          worst = Math.max(worst,d);
+        }
+        return {mean:error/p.length, worst};
+      });
+      assert.ok(difference.worst <= 2 && difference.mean < .25,
+        'two-pixel grid changed on reversal: ' + JSON.stringify(difference));
+    }
+    console.log('Checked first reversal frames from complete and two-pixel grids, deep zoom and settled RGBA against software.');
+  } finally { await page.close(); }
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+module.exports = {checkCachedProjection};
+if (require.main === module) (async () => {
+  const base = process.argv[2];
+  assert.ok(base, 'Supply a local shared.html URL');
+  const browser = await chromium.launch({channel:'chrome'});
+  try { await checkCachedProjection(browser, base); }
+  finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });

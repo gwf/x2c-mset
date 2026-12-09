@@ -105,6 +105,7 @@ typedef struct SampleImage {
   float *samples;
   cui_color *colors, *mips;
   bool sparse;
+  unsigned texture_id; // Assigned when this immutable grid is uploaded by a host.
 } SampleImage;
 
 void SampleImage.close(SampleImage &image) {
@@ -325,7 +326,7 @@ typedef struct Raster {
   int size_count;
   Bounds work;
   int tile_count, tile, cursor, outstanding, step, limit;
-  unsigned generation;
+  unsigned generation, publication;
   size_t points;
 } Raster;
 
@@ -1324,6 +1325,7 @@ bool Raster.present(Raster &r, double now, double duration) {
 
 static void _advance(Raster &r) {
   if (r.tile < r.tile_count || r.outstanding) return;
+  r.publication++;
   r.projected = false;
   if (r.step > 1) _publish_level(r);
   else {
@@ -1497,6 +1499,7 @@ bool Raster.accept(Raster &r, const RenderJob &j) {
       SampleImage.recolor(*next, r.settings, r.ramp);
       if (r.motion_surroundings && r.surroundings.colors) r.retain_preview(r.surroundings, NULL);
       else r.surroundings.close();
+      r.publication++;
       r.surroundings = *next;
       *next = (SampleImage){0};
       if (r.step) {
@@ -1519,6 +1522,7 @@ bool Raster.accept(Raster &r, const RenderJob &j) {
       SampleImage *finished = wide ? &r.margin : &r.detail_margin;
       if (wide) _smooth_backdrop(*next);
       SampleImage.close(*finished);
+      r.publication++;
       *finished = *next;
       *next = (SampleImage){0};
     }

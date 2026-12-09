@@ -106,17 +106,19 @@ export function createProjector(core) {
   const horizontal = program(filter('x')), vertical = program(filter('y')), show = program(present);
   const framebuffer = gl.createFramebuffer(), grid = texture(gl.NEAREST), scratch = texture();
   const frames = [texture(), texture()], images = [];
-  let last, transition, index = 0, scratchHeight = 0, origin;
+  const publishedFrame = texture();
+  let revision = -1, last, transition, index = 0, scratchHeight = 0, origin;
   function target(image) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, image ? framebuffer : null);
     if (image) gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, image, 0);
   }
   function descriptors(count) {
-    return new Float64Array(core.HEAPU8.buffer, Number(core._view_layer_data()), count * 11);
+    return new Float64Array(core.HEAPU8.buffer, Number(core._view_layer_data()), count * 14);
   }
   function reset() {
     for (const image of images) gl.deleteTexture(image.texture);
     images.length = 0;
+    revision = -1;
     last = null;
     transition = null;
   }
@@ -126,32 +128,32 @@ export function createProjector(core) {
     const tex = texture();
     storage(tex, w, h, core.HEAPU8.subarray(ptr, ptr + 4*w*h));
     if (step === 1) gl.generateMipmap(gl.TEXTURE_2D);
-    return {texture: tex, w, h, step};
+    return {texture: tex, w, h, step, sparse: !!data[11], id: data[12]};
   }
   function cache() {
-    if (images.length || gl.isContextLost()) return;
+    if (gl.isContextLost() || revision === core._view_publication()) return;
     const count = core._view_cache_layers(), data = descriptors(count);
+    const old = new Map(images.map(im => [im.id, im]));
+    images.length = 0;
     origin = core._view_origin_layer();
     for (let i = 0; i < count; i++) {
-      const image = upload(data.subarray(11*i));
-      if (!image) { reset(); return; }
+      const row = data.subarray(14*i), id = row[12];
+      const image = old.get(id) ?? upload(row);
+      if (!image) break;
+      old.delete(id);
       images.push(image);
     }
-    if (gl.getError() !== gl.NO_ERROR) reset();
+    for (const im of old.values()) gl.deleteTexture(im.texture);
+    if (images.length !== count || gl.getError() !== gl.NO_ERROR) reset();
+    revision = core._view_publication();
   }
-  function acceptMargin() {
-    const i = core._view_new_margin();
-    if (i < 0 || !images.length) return;
-    const image = upload(descriptors(images.length + 1).subarray(11*i));
-    if (!image) { reset(); return; }
-    images.splice(i, 0, image);
-    origin = core._view_origin_layer();
-  }
-  function draw(ctx, fade) {
+
+  function draw(ctx, fade, newPass = false) {
+    cache();
     if (!images.length || gl.isContextLost()) return false;
     const first = core._view_project_layers();
     if (first < 0) return false;
-    const data = descriptors(images.length), {width, height} = ctx.canvas;
+    const data = descriptors(images.length+1), {width, height} = ctx.canvas;
     if (width > maxSize || height > maxSize) return false;
     if (!scratchHeight || surface.width !== width || surface.height !== height) {
       surface.width = width;
@@ -165,16 +167,27 @@ export function createProjector(core) {
       scratchHeight = rows;
     }
     let exact = false;
+    // Cross the software-to-GPU boundary with the actual displayed colors.
+    // Keep this copy out of the source stack. Only the motion fade reads it.
+    let previous = last ? frames[1-index] : images[Math.max(0, origin)].texture;
+    if (fade && (newPass || (!last && (origin < 0 || core._view_fading())))) {
+      previous = publishedFrame;
+      bind(0, publishedFrame);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, ctx.canvas);
+    }
     gl.enable(gl.SCISSOR_TEST);
     for (let i = first; i < images.length; i++) {
-      const im = images[i], [, w, h, x, y, size] = data.subarray(11*i);
-      const [left, top, right, bottom] = data.subarray(11*i+7);
+      const slot = data[14*i+13], im = images[slot];
+      const [, w, h, x, y, size] = data.subarray(14*slot);
+      const [left, top, right, bottom] = data.subarray(14*slot+7);
       if (right <= left || bottom <= top) continue;
       // Lower-resolution images can share the exact same world rectangle.
       // Only the frontmost dense layer contributes in that overlap.
       let hidden = false;
       for (let j = i+1; j < images.length; j++) {
-        const q = 11*j+7;
+        const other = data[14*j+13];
+        if (images[other].sparse) continue;
+        const q = 14*other+7;
         if (data[q] <= left && data[q+1] <= top && data[q+2] >= right && data[q+3] >= bottom) {
           hidden = true;
           break;
@@ -184,7 +197,7 @@ export function createProjector(core) {
       const level = im.step === 1 ? Math.max(0, Math.floor(Math.log2(1/size))) : 0, factor = 2**level;
       // Very wide box integrals and odd mip chains use the software projector.
       if (w % factor || h % factor || (im.step !== 1 && 1/size > 8)) return false;
-      const scale = size * factor, six = im.step === 1 && !level && scale < 1 && scale > .5;
+      const scale = size * factor, six = !im.sparse && im.step === 1 && !level && scale < 1 && scale > .5;
       const area = 1/scale > 2;
       const ptr = Number(core._view_phases(Math.min(2,1/scale), +(im.step === 1), +six));
       bind(1, grid);
@@ -201,16 +214,21 @@ export function createProjector(core) {
         gl.uniform1i(pass.u.level, across ? level : 0);
         gl.uniform4f(pass.u.box, x, y, scale, area ? 0 : six ? 128 : 256);
         gl.uniform2f(pass.u.dims, w/factor, h/factor);
+        if (!across && im.sparse) {
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        }
         gl.drawArrays(gl.TRIANGLES, 0, 3);
+        if (!across && im.sparse) gl.disable(gl.BLEND);
       }
-      if (i === first && im.step === 1 && size === 1 && x === 0 && y === 0) exact = true;
+      if (!im.sparse && i === first && im.step === 1 && size === 1 && x === 0 && y === 0) exact = true;
     }
     // Retain the unblended frame. Feeding the displayed fade back through this
     // pass would resample every earlier blur and viewport edge on a reversal.
-    const j = 11*origin, x = data[j+3], y = data[j+4], scale = data[j+5];
+    const j = 14*images.length, x = data[j+3], y = data[j+4], scale = data[j+5];
     const ratio = last ? scale / last.scale : scale;
     transition = {
-      image: frames[index], previous: last ? frames[1-index] : images[origin].texture,
+      image: frames[index], previous,
       x: x - (last?.x ?? 0)*ratio, y: y - (last?.y ?? 0)*ratio, ratio,
       started: performance.now(), fade: fade && !exact, tick: null, opacity: -1
     };
@@ -239,5 +257,5 @@ export function createProjector(core) {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     ctx.drawImage(surface, 0, 0);
   }
-  return {cache, draw, reset, acceptMargin, presentFrame};
+  return {cache, draw, reset, presentFrame};
 }

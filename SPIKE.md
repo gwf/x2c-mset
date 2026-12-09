@@ -431,9 +431,9 @@ We then disabled one behavior at a time in the original, via a test-only respons
 
 ### Cached texture projection in the shared spike
 
-`make spike-web` opens `shared.html?page&layers`. Omit `layers` for the shared software comparison. After the starting view settles, Chrome uploads the original sample grids once. Wasm supplies coverage, source order, camera coordinates, reconstruction coefficients and the motion-fade curve. WebGL2 applies the horizontal and vertical filters to resident textures. It keeps the unblended frame for the next motion fade. Continuous zoom-out requests additional sampled margins through the existing Wasm worker pool. The software renderer resumes refinement at the final camera.
+`make spike-web` opens `shared.html?page&layers`. Omit `layers` for the shared software comparison. Chrome uploads each published sample grid and reuses its texture while refinement continues. Wasm supplies coverage, source order, camera coordinates, reconstruction coefficients and the motion-fade curve. WebGL2 applies the horizontal and vertical filters to resident textures. It keeps the unblended frame for the next motion fade. Continuous zoom-out requests additional sampled margins through the existing Wasm worker pool. The software renderer resumes refinement at the final camera.
 
-The cached path currently handles wheel input from a settled view. Unfinished grids, unsupported texture sizes, unavailable WebGL2 and missing coverage use software projection. Pan, pinch and flight still use software projection. Native uses the software compositor. Pixel comparisons at rest are exact. GPU and software filtering can round differently during motion.
+The cached path handles wheel input during refinement as well as from a settled view. Unsupported texture sizes, unavailable WebGL2 and missing coverage use software projection. Pan, pinch and flight still use software projection. Native uses the software compositor. Pixel comparisons at rest are exact. GPU and software filtering can round differently during motion.
 
 On this Mac, Chrome received 48 wheel events over 800 ms at 1536×1024. Each reversal changed direction after event 24. We ran each viewer three times and varied their order. Values below are median wheel dispatch to Chrome presentation feedback in milliseconds, taking the median of the three trials.
 
@@ -461,6 +461,36 @@ The cached path preserves the shared renderer's outward contrast at this scene. 
 The held-worker exterior test found zero black border pixels across 184 changed Chrome frames and 149 changed native frames during pan, zoom-out and both reversals. During the long held-worker zoom-out the cached path submitted 25 of 48 wheel positions before software filled the uncovered margin. With workers enabled, the next sampled margin arrived in time for the cached path to submit all 48.
 
 To repeat the measurements against separately served builds, supply one or more viewer URLs to `node tests/gesture-timing.cjs --trace-wheel` or `node tests/reversal-fidelity.cjs`. The fidelity test accepts `--hold-refinement` and `--omit-overlay` for the frozen viewer. Run `node tests/cached-projection.cjs http://127.0.0.1:62205/shared.html` to check input during refinement, reversals and exact settled output.
+
+### Reversing before refinement completes
+
+The previous browser spike waited for the entire view and worker pool to settle before uploading the sample grids. An interrupted pass therefore sent a wheel reversal through software projection, even when the previous full-resolution grid still covered the camera.
+
+The shared raster now reports each published pass or margin. Chrome reuses the corresponding GPU textures and orders them by sample spacing at the requested camera. Missing samples expose the pixels underneath. Only a dense layer can hide another layer. The first wheel after a partial pass uses the displayed frame for the existing 60 ms motion fade. Returning to an exact grid presents its pixels immediately.
+
+At 349.9 million×, the Chrome replay paused at the eight-pixel pass before reversing in each direction. It held subsequent worker replies until the reversing wheel, then released them. Each viewer received 32 trusted wheel events at 1536×1024. The revised browser used cached textures on all 32 events. The previous spike used them on 16.
+
+| Interrupted deep-scene replay | Inward contrast | Outward contrast | Flashes at in→out | Flashes at out→in |
+| --- | ---: | ---: | ---: | ---: |
+| Frozen web `ba2033a` (median of three replays) | 25.50 | 38.94 | 143 | 594 |
+| Previous spike `5b0b8c9` | 26.65 | 30.81 | 33 | 192 |
+| Revised spike | 26.65 | 30.81 | 33 | 192 |
+
+The timing replay omitted canvas readback. Chrome reported presentation feedback for all 32 wheel positions in each trial. The times below are for the first wheel after each change of direction, measured from event dispatch to presentation. Each cell is the median of three trials with the viewer order rotated.
+
+| Viewer | In→out | Out→in |
+| --- | ---: | ---: |
+| Frozen web `ba2033a` | 4.50 ms | 3.40 ms |
+| Previous spike `5b0b8c9` | 9.06 ms | 10.63 ms |
+| Revised spike | 3.38 ms | 4.01 ms |
+
+The revised in→out times were 3.33, 16.65 and 3.38 ms. The frozen viewer ranged from 4.10 to 4.62 ms on that turn.
+
+We also tested carrying a second, longer refinement fade across the turn. At the same contrast it increased the two flash counts to 45 and 218. The revised viewer uses the single motion fade.
+
+In a separate 538,425× regression, the first reverse frame restored all 640×400 pixels of a completed grid while new worker replies were held. A cold 320×240 test started with only a two-pixel grid. In both directions, the returning GPU image differed from the software reference by at most two channel levels. The exterior replay found zero black border pixels across 32 changed Chrome cameras. An offscreen native replay checked 67 changed cameras, including both interrupted reversals.
+
+Run `node tests/reversal-fidelity.cjs --interrupt URL...` for fidelity. Add `--timing` for Chrome presentation feedback without pixel readback, or `--edges` to check the exterior. Run `python3 tests/native-gestures.py --interrupt --edges --runs 1` for the native border check. The first-frame retention regressions run in `make check-spike`.
 
 ## Remaining differences
 

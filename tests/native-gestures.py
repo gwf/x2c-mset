@@ -16,7 +16,10 @@ parser.add_argument("revision", nargs="?", default="HEAD")
 parser.add_argument("--runs", type=int, default=3)
 parser.add_argument("--edges", action="store_true", help="hold new worker batches and check every exterior border")
 parser.add_argument("--window", action="store_true", help="open and activate a visible AppKit benchmark window")
+parser.add_argument("--interrupt", action="store_true", help="reverse after a partial pass at the turn camera")
 args = parser.parse_args()
+if args.interrupt and args.window:
+    parser.error("--interrupt uses the offscreen input hook")
 
 # Keep measurement hooks out of the shipped viewer and use its normal frame loop.
 setup = """
@@ -47,7 +50,7 @@ measure = """
       start = now;
       last = viewer.raster.camera;
       printf("ORIGIN %.17g %.17g %.17g\\n", viewer.nav.real, viewer.nav.imaginary, viewer.nav.zoom);
-      if (getenv("MSET_EDGES")) setenv("MSET_HOLD", "1", 1);
+      if (getenv("MSET_EDGES") && !getenv("MSET_INTERRUPT")) setenv("MSET_HOLD", "1", 1);
       START_INPUT
     }
     if (!finished && INPUT_FINISHED) finished = now;
@@ -93,10 +96,16 @@ with tempfile.TemporaryDirectory(prefix="mset-gesture-") as temp:
 
     for run in range(args.runs):
         for mode, kind in enumerate(("pan", "out", "in", "out-in", "in-out")):
-            if args.edges and kind == "in":
+            if (args.interrupt and mode < 3) or (args.edges and kind == "in"):
                 continue
-            output = subprocess.check_output([tree / "builds/mset"], cwd=tree, text=True, timeout=30,
-                                             env={**os.environ, **({"MSET_EDGES": "1"} if args.edges else {}), "MSET_CASE": str(mode)})
+            env = {**os.environ, "MSET_CASE": str(mode)}
+            if args.edges:
+                env["MSET_EDGES"] = "1"
+            if args.interrupt:
+                env["MSET_INTERRUPT"] = "1"
+            output = subprocess.check_output([tree / "builds/mset"], cwd=tree, text=True, timeout=30, env=env)
+            if args.interrupt:
+                assert any(line.startswith("TURN ") for line in output.splitlines()), "no interrupted pass"
             frames = [list(map(float, line.split()[1:])) for line in output.splitlines() if line.startswith("FRAME ")]
             assert len(frames) >= 2 and all(row[-2:] == [1536, 1024] for row in frames)
             origin = next(list(map(float, line.split()[1:])) for line in output.splitlines()
@@ -112,6 +121,6 @@ with tempfile.TemporaryDirectory(prefix="mset-gesture-") as temp:
                 end = ends[mode]
             assert all(abs(a-b) < 1e-8 for a, b in zip(frames[-1][1:4], end)), (frames[-1], end)
             gaps = sorted(1000*(b[0]-a[0]) for a, b in zip(frames, frames[1:]))
-            print(json.dumps(dict(revision=args.revision, run=run+1, kind=kind, edges=args.edges, cameras=len(frames),
+            print(json.dumps(dict(revision=args.revision, run=run+1, kind=kind, edges=args.edges, interrupted=args.interrupt, cameras=len(frames),
                                   host="AppKit" if args.window else "offscreen",
                                   medianMs=statistics.median(gaps), p95Ms=gaps[math.ceil(.95*len(gaps))-1])), flush=True)

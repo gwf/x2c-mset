@@ -11,7 +11,7 @@ const params = new URLSearchParams(location.search);
 if (parent !== window) viewport.classList.add('embedded');
 else if (params.has('page')) viewport.classList.add('page');
 const core = await createRenderer();
-let projector, projecting = false, cachedDraws = 0;
+let projector, projecting = false, newPass = false, cachedDraws = 0;
 if (params.has('layers')) {
   try { projector = createProjector(core); }
   catch (error) { console.warn('Using the software projector.', error); }
@@ -47,12 +47,16 @@ function publish() {
       inputPending = false;
       update();
     }
+    if (projecting && newPass) {
+      if (!projector.draw(ctx, fade, true)) update();
+      newPass = false;
+    }
     if (projecting) projector.presentFrame(ctx);
     else paint();
     if (core._view_preview_ready() && !performance.getEntriesByName('shared-preview').length)
       performance.mark('shared-preview');
     if (projecting || core._view_fading()) publish();
-    if (!projecting && !pendingWorkers && !core._view_flying() && !core._view_step() && !core._view_fading())
+    if (!projecting && !core._view_flying())
       projector?.cache();
     if (!projecting && !core._view_flying() && !core._view_fading() && !core._view_step() && !completed) {
       completed = true;
@@ -99,8 +103,8 @@ for (let i = 0; i < Math.min(6, navigator.hardwareConcurrency || 1); i++) {
     slot.busy = false;
     pendingWorkers--;
     core.HEAPU8.set(new Uint8Array(data), jobs);
-    core._view_accept();
-    if (projecting) projector.acceptMargin();
+    const published = core._view_accept();
+    if (projecting && published) newPass = true;
     dispatch();
   };
   worker.onerror = fail;
@@ -109,7 +113,7 @@ for (let i = 0; i < Math.min(6, navigator.hardwareConcurrency || 1); i++) {
 function update() {
   if (failed) return;
   projector?.reset();
-  projecting = false;
+  projecting = newPass = false;
   if (!core._view_frame(canvas.width, canvas.height, performance.now() / 1000))
     return fail(new Error('Could not allocate the view.'));
   completed = false;
@@ -191,8 +195,9 @@ canvas.onwheel = event => {
   }, 50);
   const units = event.deltaMode === 1 ? 1/3 : event.deltaMode === 2 ? 80 : .01;
   core._view_scroll(p.x, p.y, Math.log2(1.2) * Math.max(-240, Math.min(240, -event.deltaY * units)));
-  if (projector?.draw(ctx, fade)) {
+  if (projector?.draw(ctx, fade, newPass)) {
     projecting = true;
+    newPass = false;
     cachedDraws++;
     completed = false;
     slider.value = core._view_slider();

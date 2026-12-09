@@ -14,9 +14,21 @@ int main(void) {
 
   TEST_SETUP
   int sent = 0;
+  bool interrupt = getenv("MSET_INTERRUPT") != NULL, reversed = false;
+  double pause = 0;
   for (;;) {
     double before = Time.monotonic().total_seconds();
-    while (started && sent < 48 && before >= start + (sent + 1) / 60.) {
+    while (started && sent < 48 && before >= start + pause + (sent + 1) / 60.) {
+      if (interrupt && sent == 24 && !reversed) {
+        // Draw the turn camera and receive a real partial pass before reversing.
+        Camera turn = viewer.nav.camera(1536, 1024);
+        if (viewer.raster.step > 4 || !viewer.raster.step ||
+            !viewer.raster.camera.same_view(turn)) break;
+        reversed = true;
+        pause = before - start - 25. / 60;
+        printf("TURN %d\n", viewer.raster.step);
+        if (getenv("MSET_EDGES")) setenv("MSET_HOLD", "1", 1);
+      }
       if (!sent) {
         cui_input_mouse_move(ui, mode ? 384 : 115, 256);
         if (!mode) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
@@ -30,6 +42,7 @@ int main(void) {
         cui_input_mouse_move(ui, 115 + 11 * sent, 256);
         if (sent == 48) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
       }
+      if (interrupt && sent == 24) break;
     }
     screen.begin();
     if (!_draw_frame(viewer)) return 1;
