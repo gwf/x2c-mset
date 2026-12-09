@@ -125,12 +125,15 @@ export function createProjector(core) {
   function descriptors(count) {
     return new Float64Array(core.HEAPU8.buffer, Number(core._view_layer_data()), count * layerStride);
   }
-  function reset() {
-    for (const image of images) gl.deleteTexture(image.texture);
-    images.length = 0;
+  function cameraChanged() {
     keyRevision = revision = -1;
     last = null;
     transition = null;
+  }
+  function reset() {
+    cameraChanged();
+    for (const image of images) gl.deleteTexture(image.texture);
+    images.length = 0;
   }
   function upload(data) {
     const [ptr, w, h, , , , step] = data;
@@ -292,5 +295,5 @@ export function createProjector(core) {
     if (ctx.transferFromImageBitmap) ctx.transferFromImageBitmap(surface.transferToImageBitmap());
     else ctx.drawImage(surface, 0, 0);
   }
-  return {cache, adjust, draw, reset, presentFrame};
+  return {cache, adjust, draw, cameraChanged, reset, presentFrame};
 }

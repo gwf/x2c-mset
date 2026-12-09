@@ -127,7 +127,7 @@ for (let i = 0; i < Math.min(6, navigator.hardwareConcurrency || 1); i++) {
 function update(preserveCenter = false) {
   if (failed) return;
   applyAdjustment();
-  projector?.reset();
+  projector?.cameraChanged();
   projecting = newPass = false;
   if (!core._view_frame(canvas.width, canvas.height, preserveCenter))
     return fail(new Error('Could not allocate the view.'));

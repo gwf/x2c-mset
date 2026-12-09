@@ -301,6 +301,7 @@ typedef struct Raster {
   Bounds work;
   int tile_count, tile, cursor, outstanding, step, limit;
   unsigned generation, publication;
+  unsigned texture_id; // Follows the completed pixel plane into and out of history.
   size_t points;
 } Raster;
 
@@ -1015,6 +1016,7 @@ static void _remember(Raster &r) {
   size_t budget = 64 * 1024 * 1024;
   int slot = 0;
   SampleImage views[4] = {{r.camera, 1, r.samples, r.pixels}, r.history[0], r.history[1], r.history[2]};
+  views[0].texture_id = r.texture_id;
   views[0].keys = r.keys;
   r.keys = NULL;
   r.samples = NULL;
@@ -1085,6 +1087,7 @@ bool Raster.set_view(Raster &r, Camera view, const MapSettings &s, const ColorRa
     memset(next.exact, 0, count);
   }
   if (hit) {
+    next.texture_id = hit.texture_id;
     next.keys = hit.keys;
     next.samples = hit.samples;
     next.pixels = hit.colors;

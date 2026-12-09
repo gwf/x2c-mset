@@ -24,6 +24,16 @@ async function checkCachedProjection(browser, base) {
         ctx.drawImage(c, 0, 0);
         return ctx.getImageData(0, 0, c.width, c.height).data;
       };
+      // A settled 640x400 plane stays alive in history through both wheels.
+      // Count RGBA uploads of its Wasm buffer, including any redundant uploads.
+      window.planeUploads = [];
+      const upload = WebGL2RenderingContext.prototype.texImage2D;
+      WebGL2RenderingContext.prototype.texImage2D = function(...args) {
+        const [, , format, width, height, , , , pixels] = args;
+        if (format === this.RGBA8 && width === 640 && height === 400 && pixels instanceof Uint8Array)
+          planeUploads.push(pixels.byteOffset);
+        return upload.apply(this, args);
+      };
       const pending = [];
       window.releaseReplies = () => {
         window.hold = false;
@@ -48,6 +58,8 @@ async function checkCachedProjection(browser, base) {
     await page.goto(start);
     await settled(page);
     const original = await pixels(page);
+    const originalPlane = await page.evaluate(() => planeUploads.at(-1));
+    assert.ok(originalPlane > 0, 'expected a settled RGBA texture');
     await page.mouse.move(313,201);
     await page.mouse.wheel(0,24);
     await page.waitForFunction(() => sharedViewer.stats().cachedDraws > 0);
@@ -76,6 +88,9 @@ async function checkCachedProjection(browser, base) {
       await page.evaluate(() => { window.firstReverse = null; releaseReplies(); });
       await settled(page);
     }
+
+    assert.equal(await page.evaluate(ptr => planeUploads.filter(p => p === ptr).length, originalPlane), 1,
+      'the settled grid must reuse its texture when it enters and leaves camera history');
 
     await page.evaluate(() => {
       window.hold = true;

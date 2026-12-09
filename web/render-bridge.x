@@ -118,7 +118,8 @@ int view_cache_layers(void) {
   source_count = 0;
   origin_index = -1;
   if (!raster.pixels) return 0;
-  SampleImage origin = {raster.camera, 1, raster.samples, raster.pixels};
+  if (!raster.step && !raster.texture_id) raster.texture_id = ++texture_id;
+  SampleImage origin = {raster.camera, 1, raster.samples, raster.pixels, .texture_id = raster.texture_id};
   SampleImage *layers[MAX_LAYERS];
   source_count = raster.source_layers(layers, origin);
   for (int i = 0; i < source_count; i++) {
