@@ -34,7 +34,7 @@ async function checkTwoWheels(page) {
       new Float32Array(core.HEAPU8.buffer, Number(core._view_positions()), p.stops).set(palette.positions);
       core._view_palette(p.stops, p.rotation, p.cycles, p.saturation, p.brightness);
       core._view_seek(-.5468087837409003, .5534959793891939, 538424.9067286028);
-      core._view_frame(320, 240, 0);
+      core._view_frame(320, 240);
       return core;
     }
     async function recordFrame(core) {
@@ -51,13 +51,13 @@ async function checkTwoWheels(page) {
           core._view_accept();
         }
         core._view_scroll(160, 120, direction * (pass === 1 ? .025 : .375));
-        core._view_frame(320, 240, index + 1);
+        core._view_frame(320, 240);
       }
       core._view_present(2, 0);
       await recordFrame(core);
       core._view_present(2, .5);
       core._view_scroll(160, 120, -.5 * direction * (pass === 1 ? .025 : .375));
-      core._view_frame(320, 240, 2.1);
+      core._view_frame(320, 240);
       for (const time of [2.1, 2.13, 2.161]) {
         core._view_present(time, .5);
         await recordFrame(core);
@@ -72,7 +72,7 @@ async function checkTwoWheels(page) {
     core._view_present(0, .5);
     for (const [i, octaves] of [-.16, .08].entries()) {
       core._view_scroll(160, 120, octaves);
-      core._view_frame(320, 240, i + 1);
+      core._view_frame(320, 240);
       core._view_present(i + 1, .5);
       await recordFrame(core);
     }
@@ -141,28 +141,11 @@ async function main() {
     assert.equal(await digest(page), zoomed);
     assert.equal((await stats()).points, 0);
 
-    // Interruption must use the visible flight camera, even while workers
-    // prepare the next interval in another coordinate system.
-    const zoom = () => Number(new URLSearchParams(location.hash.slice(1)).get('view').split(',')[2]);
-    await page.locator('#home').evaluate(button => button.click());
-    await page.waitForFunction(() => {
-      const z = Number(new URLSearchParams(location.hash.slice(1)).get('view').split(',')[2]);
-      return z < 9 && z > 1;
-    });
-    await page.mouse.wheel(0, -50);
+    assert.equal(await page.locator('#home').count(), 0);
+    const slider = page.locator('.zoom-slider');
+    await slider.evaluate(el => { el.value = 0; el.dispatchEvent(new Event('input')); });
     await done();
-    const interrupted = await digest(page);
-    await page.reload();
-    await done();
-    assert.equal(await digest(page), interrupted);
-    const deep = await page.evaluate(zoom);
-    await page.locator('#home').evaluate(button => button.click());
-    await done();
-    assert.equal(await page.evaluate(zoom), 1);
-    await page.locator('#home').evaluate(button => button.click());
-    await done();
-    assert.ok(Math.abs(await page.evaluate(zoom) / deep - 1) < 1e-12);
-    assert.equal(await digest(page), interrupted);
+    assert.equal(await page.evaluate(() => new URLSearchParams(location.hash.slice(1)).get('view')), '-0.5,0,1');
     // Schedule new work, then change the camera while those workers are busy.
     await page.evaluate(() => {
       sharedViewer.seek(-.7,.13,32); sharedViewer.seek(-.68,.14,64); sharedViewer.seek(-.738,.135,16);

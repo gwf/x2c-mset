@@ -126,8 +126,7 @@ static void _check_minification(void) {
   for (int i = 0; i < 32 * 32; i++) stripes[i] = i % 2 ? CUI_RGB(0xffffff) : CUI_RGB(0);
   SampleImage image = {.camera = src, .step = 1, .colors = stripes};
   Camera dst = {.width = 4, .height = 4, .left = 1, .top = 1, .scale = 4};
-  Raster r = {.display = result, .flight = {.current = image}};
-  r.paint_flight(dst);
+  image.project(dst, result, NULL);
   for (int i = 0; i < 16; i++)
     _require(result[i].r == 128 && result[i].a == 255, "fine stripes aliased when zooming out");
 }
@@ -163,8 +162,7 @@ static void _check_magnification(void) {
   for (int i = 0; i < 32; i++) stripes[i] = i % 2 ? CUI_RGB(0xffffff) : CUI_RGB(0);
   SampleImage image = {.camera = src, .step = 1, .colors = stripes};
   Camera dst = {.width = 6, .height = 2, .left = 2, .top = 2, .scale = .5};
-  Raster r = {.display = result, .flight = {.current = image}};
-  r.paint_flight(dst);
+  image.project(dst, result, NULL);
   // At 2x, the two sample positions average opposite stripes at any phase.
   for (int i = 0; i < 12; i++)
     _require(result[i].r == 128 && result[i].a == 255, "magnified stripe flickered");
@@ -173,16 +171,16 @@ static void _check_magnification(void) {
   for (int direction = -1; direction <= 1; direction += 2) {
     dst.scale = 1 + direction * .06;
     dst.left = 2 / dst.scale;
-    r.paint_flight(dst);
+    image.project(dst, result, NULL);
     int center = result[0].r;
     _require(center >= 20 && center <= 36, "small zoom lost stripe contrast");
     dst.left = 2.25 / dst.scale;
-    r.paint_flight(dst);
+    image.project(dst, result, NULL);
     _require(abs(2 * result[0].r - center - 128) <= 2, "small zoom filter changed strength between sample centers");
   }
   dst.scale = 1;
   dst.left = dst.top = 0;
-  r.paint_flight(dst);
+  image.project(dst, result, NULL);
   for (int i = 0; i < 12; i++)
     _require(result[i].r == (i % 2 ? 255 : 0), "aligned stripe lost contrast");
 }
@@ -234,8 +232,7 @@ static void _check_coarse_interpolation(void) {
   cui_color colors[] = {CUI_RGB(0), CUI_RGB(0xffffff), CUI_RGB(0)};
   cui_color result[24 * 8] = {0};
   SampleImage image = {.camera = c, .step = 8, .colors = colors};
-  Raster r = {.display = result, .flight = {.current = image}};
-  r.paint_flight(c);
+  image.project(c, result, NULL);
   _require(result[0].r == 0 && result[4].r == 128 && result[8].r == 255,
            "coarse preview shifted or softened its sample centers");
 }
@@ -274,14 +271,13 @@ static void _check_sparse_edge(void) {
   cui_color row[12];
   for (int i = 0; i < 12; i++) row[i] = CUI_RGB(0x0000ff);
   Camera dst = {.width = 12, .height = 1, .scale = 1};
-  Raster r = {.display = row, .flight = {.current = sparse}};
-  r.paint_flight(dst);
+  sparse.project(dst, row, NULL);
   _require(row[2].r > 0 && row[2].b > 0 && row[2].r + row[2].b == 255, "missing sample produced a hard edge");
   _require(!row[10].r && row[10].b == 255, "empty coverage replaced valid color");
   // A 12-pixel output footprint also straddles the missing samples.
   Camera reduced = {.width = 1, .height = 1, .scale = 12, .left = .25};
   row[0] = CUI_RGB(0x0000ff);
-  r.paint_flight(reduced);
+  sparse.project(reduced, row, NULL);
   _require(row[0].r > 0 && row[0].b > 0 && row[0].r + row[0].b == 255, "reduced sparse edge lost coverage");
 }
 
@@ -342,7 +338,7 @@ static void _check_transitions(const MapSettings &s, const ColorRamp &ramp) {
   Navigation nav = home_navigation();
   nav.seek(-.738, .135, 16);
   const int w = 320, h = 240;
-  _require(nav.frame(r, w, h, 0, s, ramp), "could not start transition fixture");
+  _require(nav.frame(r, w, h, s, ramp), "could not start transition fixture");
   size_t frame_bytes = (size_t)w * h * sizeof(cui_color);
   cui_color *initial = malloc(frame_bytes);
   _require(initial != NULL, "could not allocate first-frame fixture");
@@ -360,7 +356,7 @@ static void _check_transitions(const MapSettings &s, const ColorRamp &ramp) {
   defer free(direct);
   for (int i = 1; i <= 8; i++) {
     nav.seek(-.738, .135, 16 * pow(1.2, i * .4));
-    _require(nav.frame(r, w, h, i, s, ramp), "could not project zoom");
+    _require(nav.frame(r, w, h, s, ramp), "could not project zoom");
   }
   Camera target = r.camera;
   memcpy(direct, r.pixels, bytes);
@@ -387,43 +383,6 @@ static void _check_transitions(const MapSettings &s, const ColorRamp &ramp) {
   for (int y = 0; y < h; y++)
     _require(!memcmp(r.display + y * w, direct + y * w + 1, (w - 1) * sizeof *direct),
              "pan jumped to the unfinished fade target");
-  _require(r.set_view(target, s, ramp), "could not restore the flight origin");
-  nav.fly(10);
-  _require(nav.frame(r, w, h, 10, s, ramp), "could not prepare flight");
-  double start_zoom = nav.zoom;
-  _require(nav.frame(r, w, h, 10 + 1./60, s, ramp) && nav.zoom < start_zoom && nav.zoom > 1,
-           "Fly Home did not move on the first tick with its preview withheld");
-  RenderBatch stale;
-  _require(r.take(stale), "flight did not schedule preview");
-  // Withhold every flight job. The first frames must keep moving, decelerate,
-  // and cover every pixel while the wider preview is unavailable.
-  double prior_speed = DBL_MAX;
-  for (int tick = 2; tick <= 24; tick++) {
-    double previous = nav.zoom;
-    memset(r.display, 0, bytes);
-    _require(nav.frame(r, w, h, 10 + tick / 60., s, ramp), "could not project home flight");
-    double speed = log2(previous / nav.zoom);
-    _require(speed > 0 && speed <= prior_speed + 1e-10, "Fly Home stalled or accelerated");
-    prior_speed = speed;
-    for (int i = 0; i < w*h; i++) _require(r.display[i].a == 255, "home flight exposed a gap");
-  }
-  nav.seek(-.73, .14, 12);
-  _require(nav.frame(r, w, h, 12, s, ramp), "could not interrupt flight");
-  nav.fly(13);
-  _require(nav.frame(r, w, h, 13, s, ramp), "could not restart flight");
-  stale.run();
-  r.receive(stale);
-  _require(r.flight.received == 0, "cancelled flight supplied data to a new flight");
-  NativeWorkers workers = {0};
-  defer workers.close();
-  bool moved = false;
-  for (int frame = 1; frame < 400 && nav.flight_to; frame++) {
-    workers.frame(r, .003);
-    _require(nav.frame(r, w, h, 13 + frame / 60., s, ramp), "flight frame failed");
-    moved |= nav.zoom > 1 && nav.zoom < 12;
-  }
-  _require(moved && !nav.flight_to && nav.zoom == 1, "flight never reached home");
-  _settle(r);
 }
 
 // Save the displayed planes along a gesture with all worker replies held.
@@ -435,7 +394,7 @@ static void _write_motion(const char *path, const MapSettings &s, const ColorRam
   double views[][3] = {{-.519, .477, 32}, {-.519, .477, 17}, {-.49, .48, 17}, {-1.6, .8, 8}};
   for (int i = 0; i < 4; i++) {
     nav.seek(views[i][0], views[i][1], views[i][2]);
-    _require(nav.frame(r, 320, 240, i, s, ramp), "could not open motion fixture");
+    _require(nav.frame(r, 320, 240, s, ramp), "could not open motion fixture");
     if (!i) { _settle(r); while (!r.detail_margin.colors) r.batch(); }
     r.present(i, 0);
     if (i) _require(out.write_all(r.display, 320 * 240 * sizeof *r.display), "could not write motion fixture");
@@ -445,8 +404,7 @@ static void _write_motion(const char *path, const MapSettings &s, const ColorRam
 
 // Project one independent grid as an oracle for the region it covers.
 static void _preview_reference(const Camera &view, SampleImage image, cui_color *pixels) {
-  Raster source = {.display = pixels, .flight = {.current = image}};
-  source.paint_flight(view);
+  image.project(view, pixels, NULL);
 }
 
 static void _until_step(Raster &r, int step) {
@@ -470,7 +428,7 @@ static void _two_wheels(const char *path, const MapSettings &s, const ColorRamp 
     defer r.close();
     Navigation nav = home_navigation();
     nav.seek(-.5468087837409003, .5534959793891939, 538424.9067286028);
-    _require(nav.frame(r, W, H, 0, s, ramp), "could not start two-wheel case");
+    _require(nav.frame(r, W, H, s, ramp), "could not start two-wheel case");
     _until_step(r, 1);
     _require(r.previews[0].step == 2, "missing two-pixel source");
     double octaves = direction * (pass == 1 ? .025 : .375);
@@ -484,13 +442,13 @@ static void _two_wheels(const char *path, const MapSettings &s, const ColorRamp 
     defer free(margin);
     _preview_reference(final, r.previews[0], fine);
 
-    _require(nav.frame(r, W, H, 1, s, ramp), "first wheel failed");
+    _require(nav.frame(r, W, H, s, ramp), "first wheel failed");
     _until_step(r, pass);
     if (pass == 1 || (direction < 0 && pass == 2)) {
       _require(r.previews[0].step == 2 * pass, "missing newer source");
       _preview_reference(final, r.previews[0], margin);
     }
-    _require(last.frame(r, W, H, 2, s, ramp), "second wheel failed");
+    _require(last.frame(r, W, H, s, ramp), "second wheel failed");
     r.present(2, 0);
     bool newer_finer = direction > 0 && pass == 1;
     int overlap = 0, exposed = 0;
@@ -511,7 +469,7 @@ static void _two_wheels(const char *path, const MapSettings &s, const ColorRamp 
     // after the fade. The Wasm test uses the same clock for byte comparison.
     r.present(2, .5);
     last.scroll(W, H, W / 2, H / 2, -.5 * octaves);
-    _require(last.frame(r, W, H, 2.1, s, ramp), "could not reverse wheel fixture");
+    _require(last.frame(r, W, H, s, ramp), "could not reverse wheel fixture");
     double times[] = {2.1, 2.13, 2.161};
     for (int k = 0; k < 3; k++) {
       r.present(times[k], .5);
@@ -525,13 +483,13 @@ static void _two_wheels(const char *path, const MapSettings &s, const ColorRamp 
   defer r.close();
   Navigation nav = home_navigation();
   nav.seek(-.5468087837409003, .5534959793891939, 538424.9067286028);
-  _require(nav.frame(r, W, H, 0, s, ramp), "could not open dense wheel fixture");
+  _require(nav.frame(r, W, H, s, ramp), "could not open dense wheel fixture");
   _settle(r);
   r.present(0, .5);
   double turns[] = {-.16, .08};
   for (int i = 0; i < 2; i++) {
     nav.scroll(W, H, W / 2, H / 2, turns[i]);
-    _require(nav.frame(r, W, H, i + 1, s, ramp), "dense wheel projection failed");
+    _require(nav.frame(r, W, H, s, ramp), "dense wheel projection failed");
     r.present(i + 1, .5);
     _require(out.write_all(r.shown(), W * H * sizeof *r.display), "could not write dense wheel fixture");
   }

@@ -79,7 +79,7 @@ async function replay(browser, address) {
             cancelAnimationFrame(navigationFrame); navigationFrame=0;
             panIdleTimer=setTimeout(()=>render(),100);
           } else if (!navigationFrame) navigationFrame = requestAnimationFrame(() => {`);
-        if (omit) replace('if (activeFade && !flightLayer) paintFade(screen, view, now);', '');
+        if (omit) replace('paintFade(screen, view, now);', '{}');
         body += '\nwindow.cameraRead=()=>displayedCamera && [displayedCamera.left,displayedCamera.top,displayedCamera.scale];';
       }
       await route.fulfill({response,body});

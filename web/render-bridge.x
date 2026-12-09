@@ -12,9 +12,9 @@ void view_seek(double real, double imaginary, double zoom) {
   if (!nav.zoom) nav = home_navigation();
   nav.seek(real, imaginary, zoom);
 }
-int view_frame(int w, int h, double now) {
+int view_frame(int w, int h) {
   if (!nav.zoom) nav = home_navigation();
-  return nav.frame(raster, w, h, now, settings, ramp);
+  return nav.frame(raster, w, h, settings, ramp);
 }
 void view_move(double x, double y, double to_x, double to_y, double factor) {
   Camera c = nav.camera(raster.camera.width, raster.camera.height);
@@ -23,14 +23,11 @@ void view_move(double x, double y, double to_x, double to_y, double factor) {
 void view_scroll(double x, double y, double octaves) {
   nav.scroll(raster.camera.width, raster.camera.height, x, y, octaves);
 }
-void view_home(double now) { nav.fly(now); }
 void view_depth(double value) { nav.depth(value, nav.max_zoom(raster.camera.width, raster.camera.height)); }
 double view_zoom(void) => nav.zoom;
 double view_real(void) => nav.zoom == 1 ? -.5 : nav.real;
 double view_imaginary(void) => nav.zoom == 1 ? 0 : nav.imaginary;
 double view_slider(void) => log(nav.zoom) / log(nav.max_zoom(raster.camera.width, raster.camera.height));
-int view_flying(void) => nav.flight_to != 0;
-int view_at_home(void) => nav.zoom == 1 && nav.deep_zoom > 1;
 
 cui_color *view_colors(void) => ramp.colors;
 float *view_positions(void) => ramp.positions;
@@ -61,7 +58,7 @@ int view_accept(void) {
 typedef struct ProjectionLayer {
   double pixels, cols, rows, x, y, scale, step, left, top, right, bottom, sparse, id, order;
 } ProjectionLayer;
-enum { MAX_LAYERS = 9 + MAX_PREVIEWS };
+enum { MAX_LAYERS = 8 + MAX_PREVIEWS };
 static ProjectionLayer descriptors[MAX_LAYERS + 1]; // Last row is the displayed camera, outside the source stack.
 static Camera source_cameras[MAX_LAYERS + 1], destination;
 static int source_count, origin_index;
@@ -82,7 +79,7 @@ static ProjectionLayer describe(const SampleImage &layer) {
 int view_cache_layers(void) {
   source_count = 0;
   origin_index = -1;
-  if (!raster.pixels || nav.flight_to) return 0;
+  if (!raster.pixels) return 0;
   SampleImage origin = {raster.camera, 1, raster.samples, raster.pixels};
   SampleImage *layers[MAX_LAYERS];
   int count = raster.source_layers(raster.camera, layers, &origin);

@@ -55,7 +55,7 @@ static bool _draw_frame(Explorer &e) {
 
   unsigned generation = e.raster.generation;
   double scale = e.raster.camera.scale;
-  if (!e.nav.frame(e.raster, w, h, now, *mandelbrot_footer_state(), e.ramp)) {
+  if (!e.nav.frame(e.raster, w, h, *mandelbrot_footer_state(), e.ramp)) {
     fprintf(stderr, "Could not allocate the view.\n");
     return false;
   }
@@ -63,15 +63,15 @@ static bool _draw_frame(Explorer &e) {
   if (generation != e.raster.generation) e.last_camera_change = now;
   // Use the sampled view through a zoom burst. Resume refinement after the
   // same 50 ms pause used by the browser, or as soon as coverage runs out.
-  if (e.nav.flight_to || !e.raster.covered || now - e.last_zoom_change >= .05)
+  if (!e.raster.covered || now - e.last_zoom_change >= .05)
     e.workers.frame(e.raster, now - e.last_camera_change < 1.0 / 30 ? 0 : .005);
   if (e.raster.present(now, .5) && !_upload_texture(e)) return false;
 
   double max_zoom = e.nav.max_zoom(w, h);
   _draw_controls(e, size, max_zoom);
   unsigned events = footer_events();
-  if (events && !_handle_controls(e, events, now, max_zoom)) return false;
-  if (e.raster.motion.active || e.raster.fading || e.workers.active || e.raster.step || e.nav.flight_to || events || (e.reveal > 0 && e.reveal < 1))
+  if (events && !_handle_controls(e, events, max_zoom)) return false;
+  if (e.raster.motion.active || e.raster.fading || e.workers.active || e.raster.step || events || (e.reveal > 0 && e.reveal < 1))
     cui_request_redraw(e.ui);
   return true;
 }
@@ -98,16 +98,15 @@ static void _draw_controls(Explorer &e, cui_vec2 size, double max_zoom) {
   bool show = (e.inside && e.pointer.y >= size.y - 58) || (footer_popup() & PALETTE_OPEN) || e.keyboard_controls;
   double change = fmin(1, cui_delta_time(ui) / .16);
   e.reveal = show ? fmin(1, e.reveal + change) : fmax(0, e.reveal - change);
-  footer_set_view(log(e.nav.zoom) / log(max_zoom), mset_is_fullscreen(e.window), e.nav.zoom == 1 && e.nav.deep_zoom > 1);
+  footer_set_view(log(e.nav.zoom) / log(max_zoom), mset_is_fullscreen(e.window));
   ui.box (dir: stack, width: fill, height: fill, pad: 0) {
     ui.canvas("fractal", fill, fill, _paint, &e, 0);
     footer_draw(ui, size, e.reveal, e.ramp);
   }
 }
 
-static bool _handle_controls(Explorer &e, unsigned events, double now, double max_zoom) {
+static bool _handle_controls(Explorer &e, unsigned events, double max_zoom) {
   if (events & (1u << FULLSCREEN)) mset_fullscreen(e.window);
-  if (events & (1u << HOME)) e.nav.fly(now);
   if (events & (1u << DEPTH)) e.nav.depth(footer_depth(), max_zoom);
   if (events & (1u << NEXT)) mandelbrot_footer_step(1, arc4random());
   if (events & (1u << PREVIOUS)) mandelbrot_footer_step(-1, 0);

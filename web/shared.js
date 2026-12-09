@@ -5,7 +5,7 @@ import {paletteWithStops} from './palettes.js';
 
 const canvas = document.querySelector('canvas'), viewport = canvas.closest('main');
 const slider = document.querySelector('.zoom-slider');
-const home = document.querySelector('#home'), fullscreen = document.querySelector('#fullscreen');
+const fullscreen = document.querySelector('#fullscreen');
 const params = new URLSearchParams(location.search);
 if (parent !== window) viewport.classList.add('embedded');
 else if (params.has('page')) viewport.classList.add('page');
@@ -49,7 +49,7 @@ function publish() {
   if (paintFrame || failed) return;
   paintFrame = requestAnimationFrame(() => {
     paintFrame = 0;
-    if (inputPending || core._view_flying()) {
+    if (inputPending) {
       inputPending = false;
       update();
     }
@@ -62,9 +62,8 @@ function publish() {
     if (core._view_preview_ready() && !performance.getEntriesByName('shared-preview').length)
       performance.mark('shared-preview');
     if (projecting || core._view_fading()) publish();
-    if (!projecting && !core._view_flying())
-      projector?.cache();
-    if (!projecting && !core._view_flying() && !core._view_fading() && !core._view_step() && !completed) {
+    if (!projecting) projector?.cache();
+    if (!projecting && !core._view_fading() && !core._view_step() && !completed) {
       completed = true;
       performance.mark('shared-done');
     }
@@ -75,7 +74,7 @@ function dispatch() {
   if (failed) return;
   // Keep drawing each requested camera. When cached detail covers the
   // canvas, let a wheel burst finish before starting work it will cancel.
-  if (!projecting && wheelIdle && !core._view_flying() && core._view_covered()) {
+  if (!projecting && wheelIdle && core._view_covered()) {
     publish();
     return;
   }
@@ -120,11 +119,10 @@ function update() {
   if (failed) return;
   projector?.reset();
   projecting = newPass = false;
-  if (!core._view_frame(canvas.width, canvas.height, performance.now() / 1000))
+  if (!core._view_frame(canvas.width, canvas.height))
     return fail(new Error('Could not allocate the view.'));
   completed = false;
   slider.value = core._view_slider();
-  home.setAttribute('aria-label', core._view_at_home() ? 'Fly back to deepest view' : 'Fly home');
   controls?.refresh();
   if (!wheelIdle) syncLink();
   dispatch();
@@ -208,12 +206,10 @@ canvas.onwheel = event => {
     cachedDraws++;
     completed = false;
     slider.value = core._view_slider();
-    home.setAttribute('aria-label', core._view_at_home() ? 'Fly back to deepest view' : 'Fly home');
     controls?.refresh();
     dispatch();
   } else requestView();
 };
-home.onclick = () => { core._view_home(performance.now() / 1000); update(); };
 slider.oninput = () => { core._view_depth(slider.valueAsNumber); update(); };
 fullscreen.onclick = () => document.fullscreenElement ? document.exitFullscreen() : viewport.requestFullscreen();
 document.onfullscreenchange = () => {

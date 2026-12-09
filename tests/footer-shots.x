@@ -22,7 +22,7 @@ int main(int argc, char **argv) {
       Ui ui = screen.ui();
       ui.set_viewport(width,height,1);
       ui.set_theme(CUI_THEME_DARK);
-      footer_set_view(.65, false, false);
+      footer_set_view(.65, false);
       for (int i = 0; i < 45; i++) {
         screen.begin();
         footer_draw(ui, (cui_vec2){width, height}, 1, ramp);

@@ -49,7 +49,6 @@ self.onmessage = async ({data: job}) => {
     }
     const colors = buffer + BigInt(capacity * 4);
     const indices = colors + BigInt(capacity * 4);
-    const start = job.estimate ? performance.now() : 0;
     const firstX = left + (job.offsetX ?? 0.5), firstY = top + (job.offsetY ?? 0.5);
     const saved = job.saved;
     let resumed = 0, terminal = 0;
@@ -111,10 +110,6 @@ self.onmessage = async ({data: job}) => {
       wasm._mandelbrot_strided_region(buffer, firstX, firstY, scale, stride, width, height, iterations);
     }
     wasm._colorize_cyclic(colors, buffer, BigInt(count), map, stops, palette.stops, palette.phase / 360, 0.125 * (palette.cycles ?? 1));
-    if (job.estimate) {
-      self.postMessage({millisecondsPerPoint: Math.max(0.1, performance.now() - start) / count});
-      return;
-    }
     const rgba = wasm.HEAPU8.slice(Number(colors), Number(colors) + count * 4);
     const first = Number(buffer) / 4;
     const escapes = wasm.HEAPF32.slice(first, first + count);

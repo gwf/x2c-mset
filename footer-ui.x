@@ -5,7 +5,7 @@ import "x2cui" with Ui;
 
 // These IDs also identify the equivalent accessible controls in footer.js.
 enum {
-  HOME = 1, PREVIOUS, NEXT, RAMP, TRAY, FULLSCREEN, DEPTH, INFO,
+  PREVIOUS = 1, NEXT, RAMP, TRAY, FULLSCREEN, DEPTH, INFO,
   COPY_LINK, COPY_EMBED, AUTHOR_LINK, X2C_LINK, DOWNLOAD_IMAGE, POST_VIEW,
   STOPS, CYCLES, PHASE, SATURATION, CONTRAST, BRIGHTNESS,
   ACCEPT_PALETTE, RESET_PALETTE, CANCEL_PALETTE, CONTROL_COUNT
@@ -15,7 +15,7 @@ enum { INFO_OPEN = 1, PALETTE_OPEN = 2 };
 static cui_rect bounds[CONTROL_COUNT];
 static Ui context;
 static unsigned events;
-static bool fullscreen, at_home;
+static bool fullscreen;
 static float depth;
 static MapSettings opening;
 static MapSettings *editing;
@@ -95,10 +95,9 @@ int footer_over_info(float x, float y) {
   return x >= pill.x && x < pill.x + pill.w && y >= pill.y && y < pill.y + pill.h;
 }
 
-void footer_set_view(float position, bool full, bool home) {
+void footer_set_view(float position, bool full) {
   depth = position;
   fullscreen = full;
-  at_home = home;
 }
 
 float footer_depth(void) => depth;
@@ -400,10 +399,6 @@ static void _toolbar(Ui ui, float width, float reveal, ColorRamp &ramp) {
 static void _toolbar_buttons(Ui ui, float reveal, ColorRamp &ramp) {
   ui.box (width: fill, height: 34 * reveal, clip: true) {
     ui.row (width: fill, height: 34, gap: 2, pad_bottom: 4, align: center) {
-      if (ui.icon_button(house, size: sm,
-                         tooltip: at_home ? "Fly back to deepest view" : "Fly home"))
-        _changed(HOME);
-      _mark(ui, HOME);
       if (ui.icon_button(chevron_left, size: sm, disabled: mandelbrot_footer_state().index == 0,
                          tooltip: "Previous palette"))
         _changed(PREVIOUS);

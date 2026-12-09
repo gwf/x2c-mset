@@ -38,7 +38,7 @@ async function probe(browser, origin, ratio, newControls) {
       await frame.waitForFunction(n => {
         const b = mandelbrotControls.bounds(n);
         // Wait until a toolbar button has slid fully into the viewport.
-        return b.w && (!['home','previous','next','rotation','tray','fullscreen'].includes(n) ||
+        return b.w && (!['previous','next','rotation','tray','fullscreen'].includes(n) ||
           b.y + b.h <= innerHeight - 3);
       },name);
       const r = await frame.evaluate(name => mandelbrotControls.bounds(name), name);

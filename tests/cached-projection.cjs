@@ -104,15 +104,6 @@ async function checkCachedProjection(browser, base) {
     await page.mouse.wheel(0,16);
     await settled(page);
     assert.equal(await pixels(page), deep, 'deep reversal must return to the same pixel grid');
-    // The first wider flight preview can take seconds here. Hold all replies
-    // and check both the camera and the visible canvas before releasing any.
-    await page.evaluate(() => { window.hold = true; document.querySelector('#home').click(); });
-    await page.waitForFunction(() => {
-      const zoom = Number(new URLSearchParams(location.hash.slice(1)).get('view').split(',')[2]);
-      return zoom < 2e12 && sharedViewer.stats().pendingWorkers > 0;
-    });
-    assert.notEqual(await pixels(page), deep, 'Fly Home must show motion before the first worker reply');
-    await page.evaluate(() => releaseReplies());
     // Start cold and retain only a two-pixel grid. Compare its overlap after
     // moving away and back, so exact-history restoration cannot mask a loss.
     await page.addInitScript(() => { window.stopAtPass = 1; });

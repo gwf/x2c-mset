@@ -4,7 +4,7 @@ import {paletteWithStops} from './palettes.js';
 
 // Order matches the x2cui action IDs in footer-ui.x. Native inputs supply
 // browser accessibility and invoke the viewer's existing navigation handlers.
-const names = [null, 'home', 'previous', 'next', 'rotation', 'tray', 'fullscreen',
+const names = [null, 'previous', 'next', 'rotation', 'tray', 'fullscreen',
   'depth', 'info', 'copy-link', 'copy-embed', 'author-link', 'x2c-link', 'download-image', 'post-view',
   'stops', 'cycles', 'phase', 'saturation', 'contrast', 'brightness', 'accept-palette', 'reset-palette', 'cancel-palette'];
 // A shared link stores the palette as seed,rotation,stops,cycles,saturation,
@@ -74,8 +74,7 @@ export async function mountFooter(viewport, setPalette, viewFragment, pageName =
   }
   function refresh() {
     const view = [depth.valueAsNumber,
-      byId('fullscreen').getAttribute('aria-pressed') === 'true',
-      byId('home').getAttribute('aria-label') === 'Fly back to deepest view'];
+      byId('fullscreen').getAttribute('aria-pressed') === 'true'];
     if (lastView && view.every((value, i) => value === lastView[i])) return;
     lastView = view;
     wasm._footer_set_view(...view);
@@ -393,7 +392,7 @@ export async function mountFooter(viewport, setPalette, viewFragment, pageName =
   refreshPalette(); refresh(); draw(); schedule();
   if (test) window.mandelbrotControls = {
     bounds: name => bounds(names.indexOf(name)), reveal, frames: () => frames,
-    rotate: degrees => {wasm._footer_adjust(rampId,degrees); draw();}, home: () => byId('home').click(),
+    rotate: degrees => {wasm._footer_adjust(rampId,degrees); draw();},
   };
   return {refresh};
 }

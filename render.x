@@ -66,7 +66,7 @@ static void _color_samples(cui_color *pixels, const float *samples, int count,
 }
 
 // Jobs contain values only. A worker never sees a pointer into the owner's raster.
-enum { VIEW_JOB, FLIGHT_JOB, MARGIN_JOB, SURROUND_JOB };
+enum { VIEW_JOB, MARGIN_JOB, SURROUND_JOB };
 typedef struct RenderJob {
   unsigned generation;
   int kind;
@@ -226,37 +226,6 @@ bool SampleImage.cover(SampleImage &image, const Camera &c, const MapSettings &s
   return true;
 }
 
-// A flight displays one sampled image while the same worker pool prepares the
-// wider end of the following octave. The moving camera never cancels these jobs.
-typedef struct FlightFrames {
-  SampleImage current, next;
-  unsigned id, generation;
-  int scheduled, received;
-} FlightFrames;
-
-void FlightFrames.close(FlightFrames &f) {
-  f.current.close();
-  f.next.close();
-  f = (FlightFrames){.generation = f.generation + 1};
-}
-
-bool FlightFrames.prepare(FlightFrames &f, Camera wide, int step) {
-  // Leave a cell around the crop for interpolation and camera-grid rounding.
-  wide.left -= step; wide.top -= step;
-  wide.width += 2 * step; wide.height += 2 * step;
-  if (f.next.step == step && f.next.camera.same_view(wide)) return true;
-  f.next.close();
-  f.next.camera = wide;
-  f.next.step = step;
-  size_t n = (size_t)((wide.width + step - 1) / step) * ((wide.height + step - 1) / step);
-  f.next.samples = malloc(n * sizeof(float));
-  f.next.colors = malloc(n * sizeof(cui_color));
-  f.scheduled = f.received = 0;
-  f.generation++;
-  return f.next.samples && f.next.colors;
-}
-
-// Both flight and margin jobs compute independent rows on a sampled grid.
 static bool _take_row(SampleImage &image, int &cursor, unsigned generation, int kind, RenderJob &job) {
   if (!image.samples) return false;
   Camera c = image.camera;
@@ -269,16 +238,6 @@ static bool _take_row(SampleImage &image, int &cursor, unsigned generation, int 
                     .left = c.left + x * step + c.offset_x, .top = c.top + y * step + c.offset_y};
   cursor += n;
   return true;
-}
-
-bool FlightFrames.take(FlightFrames &f, RenderJob &job) =>
-  _take_row(f.next, f.scheduled, f.generation, FLIGHT_JOB, job);
-
-bool FlightFrames.ready(const FlightFrames &f) {
-  if (!f.next.samples) return false;
-  Camera c = f.next.camera;
-  int step = f.next.step;
-  return f.received == ((c.width + step - 1) / step) * ((c.height + step - 1) / step);
 }
 
 typedef struct Bounds { int x, y, right, bottom; } Bounds;
@@ -310,7 +269,6 @@ typedef struct Raster {
   int margin_cursor, margin_received;
   MapSettings settings;
   ColorRamp ramp;
-  FlightFrames flight;
   MotionFade motion;
   float *samples;
   unsigned char *exact, *spacing;
@@ -337,7 +295,6 @@ void Raster.close(Raster &r) {
   r.detail_margin.close();
   r.pending_margin.close();
   r.motion.close();
-  r.flight.close();
   free(r.samples);
   free(r.exact);
   free(r.spacing);
@@ -750,7 +707,7 @@ static Bounds _project_rect(const Camera &c, cui_color *pixels, SampleImage &ima
                    cols, rows, right-left, bottom-top, (x0 + left*ratio)/step, (y0 + top*ratio)/step, width, smoothing)) return (Bounds){0};
     return painted;
   }
-  // A transient flight or sparse preview can lack reduced levels.
+  // A sparse preview can lack reduced levels.
   for (int y = top; y < bottom; y++) {
     double row = fmin(rows - 1, fmax(0, (y0 + y * ratio) / step));
     Footprint vertical = _footprint(row, width, rows);
@@ -767,7 +724,7 @@ static Bounds _project_rect(const Camera &c, cui_color *pixels, SampleImage &ima
   return painted;
 }
 
-static void _project(const Camera &c, cui_color *pixels, SampleImage &image, Raster *target) {
+void SampleImage.project(SampleImage &image, const Camera &c, cui_color *pixels, Raster *target) {
   _project_rect(c, pixels, image, target, (Bounds){0, 0, c.width, c.height}, false);
 }
 
@@ -881,10 +838,7 @@ int Raster.source_layers(Raster &r, const Camera &view, SampleImage **layers, Sa
   memcpy(layers, base, sizeof base);
   int count = 7;
   for (int i = r.preview_count - 1; i >= 0; i--) layers[count++] = &r.previews[i];
-  if (origin) {
-    layers[count++] = &r.flight.current;
-    if (!r.step && r.pixels) layers[count++] = origin;
-  }
+  if (origin && !r.step && r.pixels) layers[count++] = origin;
   // Sort by world-space sample size. The last entry has first claim on the clip.
   for (int i = 1; i < count; i++) {
     SampleImage *layer = layers[i];
@@ -898,22 +852,11 @@ int Raster.source_layers(Raster &r, const Camera &view, SampleImage **layers, Sa
   return count;
 }
 
-static void _compose(Raster &r, const Camera &view, Raster *target, Bounds clip, bool fresh) {
-  if (clip.x >= clip.right || clip.y >= clip.bottom) return;
-  SampleImage *layers[9 + MAX_PREVIEWS];
-  SampleImage origin = {r.camera, 1, r.samples, r.pixels};
-  int count = r.source_layers(view, layers, target ? NULL : &origin);
-  _paint_layers(view, target ? r.pixels : r.display, target, layers, count, clip, fresh);
-}
-
 static void _paint_sources(Raster &r, Bounds clip, bool fresh) {
-  _compose(r, r.camera, &r, clip, fresh);
-}
-
-void Raster.paint_flight(Raster &r, const Camera &view) {
-  r.motion.close();
-  _compose(r, view, NULL, (Bounds){0, 0, view.width, view.height}, false);
-  r.dirty = true;
+  if (clip.x >= clip.right || clip.y >= clip.bottom) return;
+  SampleImage *layers[7 + MAX_PREVIEWS];
+  int count = r.source_layers(r.camera, layers, NULL);
+  _paint_layers(r.camera, r.pixels, &r, layers, count, clip, fresh);
 }
 
 void Raster.recolor(Raster &r, const MapSettings &s, const ColorRamp &ramp) {
@@ -931,7 +874,6 @@ void Raster.recolor(Raster &r, const MapSettings &s, const ColorRamp &ramp) {
   r.pending_margin.recolor(s, ramp);
   for (int i = 0; i < 3; i++) r.history[i].recolor(s, ramp);
   for (int i = 0; i < r.preview_count; i++) r.previews[i].recolor(s, ramp);
-  r.flight.current.recolor(s, ramp);
   if (!r.samples) return;
   int count = r.camera.width * r.camera.height;
   if (!r.step) _color_samples(r.pixels, r.samples, count, s, ramp);
@@ -1057,7 +999,6 @@ bool Raster.set_view(Raster &r, Camera view, const MapSettings &s, const ColorRa
   next.margin = r.margin; r.margin = (SampleImage){0};
   next.backdrop = r.backdrop;
   r.backdrop = (SampleImage){0};
-  next.flight.generation = r.flight.generation;
   memcpy(next.previews, r.previews, r.preview_count * sizeof *r.previews);
   next.preview_count = r.preview_count;
   r.preview_count = 0;
@@ -1169,11 +1110,6 @@ static void _publish_level(Raster &r) {
 // The displayed colors can lag the newest samples. Reproject the display
 // during navigation, but never read it when deciding which samples are exact.
 static bool _present_detail(Raster &r, double now, double duration) {
-  if (r.flight.id) {
-    bool changed = r.dirty;
-    r.dirty = false;
-    return changed;
-  }
   if (!r.dirty && !r.fading) return false;
   if (r.projected) {
     // set_view already copied these colors to the display.
@@ -1294,7 +1230,7 @@ bool Raster.present(Raster &r, double now, double duration) {
   bool changed = _present_detail(r, now, duration);
   MotionFade *m = &r.motion;
   bool was_active = m->active;
-  if (duration <= 0 || r.flight.id || r.camera.width < 2 || r.camera.height < 2) {
+  if (duration <= 0 || r.camera.width < 2 || r.camera.height < 2) {
     MotionFade.close(*m);
     return changed || was_active;
   }
@@ -1446,7 +1382,6 @@ bool Raster.take_surroundings(Raster &r, RenderJob &job, Camera c, bool moving_o
 }
 
 bool Raster.next(Raster &r, RenderJob &j) {
-  if (r.flight.id) return r.flight.take(j);
   if (r.take_surroundings(j, r.camera, false)) return true;
   while (r.step) {
     if (r.tile == r.tile_count) {
@@ -1481,12 +1416,6 @@ bool Raster.next(Raster &r, RenderJob &j) {
 }
 
 bool Raster.accept(Raster &r, const RenderJob &j) {
-  if (j.kind == FLIGHT_JOB) {
-    if (!r.flight.id || j.generation != r.flight.generation) return false;
-    memcpy(r.flight.next.samples + j.x, j.samples, j.count * sizeof(float));
-    r.flight.received += j.count;
-    return true;
-  }
   if (j.kind == SURROUND_JOB) {
     SampleImage *next = &r.pending_surroundings;
     if (!next->samples || j.generation != r.surround_generation) return false;
@@ -1502,7 +1431,7 @@ bool Raster.accept(Raster &r, const RenderJob &j) {
       r.surroundings = *next;
       *next = (SampleImage){0};
       if (r.step) {
-        _project(r.camera, r.pixels, r.surroundings, &r);
+        r.surroundings.project(r.camera, r.pixels, &r);
         r.dirty = true;
         r.projected = false;
       }

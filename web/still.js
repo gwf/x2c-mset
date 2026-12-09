@@ -471,19 +471,9 @@ function pathView(scale) {
 function sliderEnd() {
   return centered(destination?.x ?? -0.5, destination?.y ?? 0, Number.MIN_VALUE).scale;
 }
-let flight = 0, flightWorker, flightLayer;
-function stopFlight() {
-  cancelAnimationFrame(flight);
-  flight = 0;
-  flightWorker?.terminate();
-  flightWorker = flightLayer = null;
-}
-
 function syncDepth() {
   const depth = (Math.log2(homeScale) - Math.log2(camera.scale)) /
     (Math.log2(homeScale) - Math.log2(scrubEnd ?? sliderEnd()));
-  document.querySelector('#home').setAttribute('aria-label',
-    camera.scale === homeScale && destination ? 'Fly back to deepest view' : 'Fly home');
   zoomSlider.value = depth;
   controls?.refresh();
   zoomSlider.setAttribute('aria-valuetext', depth <= 0 ? 'Home' : Math.round(depth * 100) + '%');
@@ -491,7 +481,6 @@ function syncDepth() {
 
 let scrubEnd;
 zoomSlider.addEventListener('input', () => {
-  stopFlight();
   wheel = null;
   scrubEnd ??= sliderEnd();
   const t = zoomSlider.valueAsNumber;
@@ -974,7 +963,7 @@ function paintNavigation(view, layers) {
     project(screen, layer, view);
     screen.restore();
   }
-  if (activeFade && !flightLayer) paintFade(screen, view, now);
+  if (activeFade) paintFade(screen, view, now);
 }
 // The provisional image belongs only to this camera position. Keep its samples
 // outside the completed-image and interrupted-pan caches. Only worker orbit
@@ -1075,7 +1064,6 @@ function navigate(view, dragging = false) {
       (!marginPreview || view.scale >= 1.5 * marginPreview.view.scale))
     prepareMargin(view, [], null);
   const layers = detailLayers();
-  if (flightLayer) layers.push(flightLayer);
   if ([navigationMargin, ...layers.filter(layer => !layer.sparse)].some(layer => covers(layer, view))) {
     if (outwardWheel) {
       const original = outwardWheel.fade;
@@ -1097,10 +1085,7 @@ function navigate(view, dragging = false) {
   if (movingOut && !marginPending && (!outwardWheel.details.length ||
       view.scale >= 1.5 * outwardWheel.details[0].center.scale))
     prepareMargin(view, [], null, false, outwardWheel);
-  if (flightLayer) {
-    cancelAnimationFrame(navigationFrame);
-    navigationFrame = 0;
-  } else if (dragging && settings.iterations === maximumLimit) {
+  if (dragging && settings.iterations === maximumLimit) {
     // Coalesce pointer input within a frame. A release or a pause with the
     // button held promotes the latest camera to a full-quality render.
     cancelAnimationFrame(navigationFrame);
@@ -1156,7 +1141,6 @@ function beginGesture() {
 }
 canvas.addEventListener('pointerdown', event => {
   if (event.button !== 0 || pointers.size >= 2) return;
-  if (flightWorker) { stopFlight(); render(true, true); }
   wheel = null;
   canvas.setPointerCapture(event.pointerId);
   pointers.set(event.pointerId, point(event));
@@ -1181,7 +1165,6 @@ for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
 }
 canvas.addEventListener('wheel', event => {
   event.preventDefault();
-  stopFlight();
   const steps = event.deltaY * (event.deltaMode === 1 ? 1 / 3 : event.deltaMode === 2 ? 80 : 1 / 100);
   const anchor = point(event);
   // Measure repeated wheel steps at this pointer from one origin. Reversing
@@ -1194,117 +1177,7 @@ canvas.addEventListener('wheel', event => {
   if (clamped || Math.abs(wheel.steps) >= 240 || pointers.size) wheel = null;
   if (pointers.size) beginGesture();
 }, {passive: false});
-document.querySelector('#home').addEventListener('click', () => {
-  stopFlight();
-  wheel = null;
-  if (!destination) return;
-  const origin = camera;
-  const target = camera.scale === homeScale ? pathView(homeScale * destination.ratio) : centered(-0.5, 0, homeScale);
-  const octaves = Math.log2(target.scale) - Math.log2(origin.scale);
-  if (!octaves) return;
-  const segments = Math.ceil(Math.abs(octaves));
-  let duration = Math.max(220, Math.abs(octaves) * 150);
-  const costs = [];
-  const timeAt = boundary => Math.acos(1 - 2 * boundary / segments) / Math.PI;
-  function viewAt(progress) {
-    if (progress <= 0) return origin;
-    if (progress >= 1) return target;
-    const scale = 2 ** (Math.log2(origin.scale) + octaves * progress);
-    const wide = target.scale > origin.scale ? target : origin;
-    const deep = wide === target ? origin : target;
-    const t = (scale - deep.scale) / (wide.scale - deep.scale);
-    const axis = (a, b) => a + (b - a) * t;
-    return centered(axis((deep.left + width / 2) * deep.scale, (wide.left + width / 2) * wide.scale),
-      -axis((deep.top + height / 2) * deep.scale, (wide.top + height / 2) * wide.scale), scale);
-  }
-  // Each preview covers the wider end of one octave. At its narrow end
-  // the three-pixel samples are at most six raster pixels apart.
-  const worker = flightWorker = new Worker(new URL('./still-worker.js?flight=2', import.meta.url), {type: 'module'});
-  let segment = -1, elapsed = 0, previousFrame, requested = 0, busy = false;
-  const ready = [];
-  const stride = 3;
-  const cols = Math.ceil(width / stride) + 4, rows = Math.ceil(height / stride) + 4;
-  const ahead = Math.max(2, Math.min(6, Math.floor(16000000 / (cols * rows * 4))));
-  const lead = Math.min(2, segments);
-  function wideView(index) {
-    const wide = viewAt((index + (octaves > 0 ? 1 : 0)) / segments);
-    return {...wide, left: wide.left - stride, top: wide.top - stride};
-  }
-  function prepare() {
-    if (busy || ready.length >= ahead || requested >= segments) return;
-    busy = true;
-    const view = wideView(requested++);
-    worker.onmessage = ({data}) => {
-      if (worker !== flightWorker) return;
-      if (data.error) return fail(data.error);
-      const image = new OffscreenCanvas(cols, rows);
-      const rgba = paletteImages.worker(data);
-      paletteImages.context(image).putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer), cols, rows), 0, 0);
-      ready.push({view, image, step: stride});
-      busy = false;
-      prepare();
-    };
-    worker.postMessage({...view, stride, width: cols, height: rows, palette, iterations: settings.iterations});
-  }
-  // Time the same WASM kernel and palette on a sparse grid across each
-  // upcoming view. Keep compilation and message round trips out of the estimate.
-  function estimate(index) {
-    const view = wideView(index);
-    const skip = Math.max(1, Math.ceil(Math.sqrt(cols * rows / 192)));
-    const w = Math.max(1, Math.floor(cols / skip)), h = Math.max(1, Math.floor(rows / skip));
-    const offset = Math.floor(skip / 2) * stride;
-    worker.onmessage = ({data}) => {
-      if (worker !== flightWorker) return;
-      if (data.error) return fail(data.error);
-      costs.push(data.millisecondsPerPoint * cols * rows * 1.2 + 4);
-      if (index + 1 < segments) { estimate(index + 1); return; }
-      // A single worker must finish each run of previews between the first
-      // available queue slot and the last preview's eased arrival time.
-      for (let first = lead; first < segments; first++) {
-        const release = timeAt(Math.max(0, first - ahead));
-        let work = 0;
-        for (let last = first; last < segments; last++) {
-          work += costs[last];
-          duration = Math.max(duration, work / (timeAt(last) - release));
-        }
-      }
-      prepare();
-    };
-    worker.postMessage({...view, left: view.left + offset, top: view.top + offset,
-      width: w, height: h, stride: stride * skip, palette, iterations: settings.iterations, estimate: true});
-  }
-  function fail(message) {
-    if (worker !== flightWorker) return;
-    stopFlight();
-    render();
-    errorNotice.textContent = 'Home preview failed: ' + message;
-  }
-  worker.onerror = event => fail(event.message);
-  function step(now) {
-    if (segment >= 0 || ready.length >= lead) {
-      const next = Math.min(duration, elapsed + (now - (previousFrame ?? now)));
-      const progress = (1 - Math.cos(Math.PI * next / duration)) / 2;
-      const index = Math.min(segments - 1, Math.floor(progress * segments));
-      if (index <= segment + ready.length) {
-        while (segment < index) {
-          flightLayer = ready.shift();
-          segment++;
-        }
-        prepare();
-        elapsed = next;
-        navigate(viewAt(progress));
-        if (elapsed === duration) { stopFlight(); render(true, true); return; }
-      }
-      // A missed deadline holds the current image without a catch-up jump.
-      previousFrame = now;
-    }
-    flight = requestAnimationFrame(step);
-  }
-  estimate(0);
-  flight = requestAnimationFrame(step);
-});
 function replayView() {
-  stopFlight();
   cancelAnimationFrame(navigationFrame);
   navigationFrame = 0;
   activeFade = null;
@@ -1375,7 +1248,6 @@ new ResizeObserver(() => {
   const dpr = Math.min(2, Math.max(1, devicePixelRatio));
   if (Math.max(1, Math.round(rect.width * dpr)) === width &&
       Math.max(1, Math.round(rect.height * dpr)) === height) return;
-  stopFlight();
   old.image = snapshot();
   measureCanvas();
   camera = centered(centerX, centerY, camera.scale === oldHomeScale ? homeScale : camera.scale * (homeScale / oldHomeScale));
