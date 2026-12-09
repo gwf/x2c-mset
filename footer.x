@@ -1,5 +1,6 @@
 #include "palettes.x"
 #include <stdlib.h>
+#include "random.x"
 
 typedef struct MapEntry {
   MapSettings values;
@@ -18,7 +19,7 @@ void mandelbrot_footer_rotate(int degrees) {
   current.values.rotation = (degrees % 360 + 360) % 360;
 }
 
-void mandelbrot_footer_step(int direction, unsigned seed) {
+void mandelbrot_footer_step(int direction) {
   if (direction < 0) {
     if (current.previous) current = current.previous;
     return;
@@ -27,7 +28,7 @@ void mandelbrot_footer_step(int direction, unsigned seed) {
     MapEntry *entry = calloc(1, sizeof *entry);
     if (!entry) return;
     entry.values = current.values;
-    entry.values.seed = seed;
+    Random.secure_fill(&entry.values.seed, sizeof entry.values.seed);
     entry.values.index++;
     entry.previous = current;
     current.next = entry;

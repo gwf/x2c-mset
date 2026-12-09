@@ -7,8 +7,8 @@ cui_color *footer_colors(void) => ramp.colors;
 float *footer_positions(void) => ramp.positions;
 void footer_set_ramp_count(int count) { ramp.count = count; }
 
-void footer_web_draw(Ui ui, float width, float height, float reveal) {
-  viewer_canvas(ui, (cui_vec2){width, height}, reveal, ramp, NULL, NULL);
+void footer_web_draw(Ui ui, float width, float height, double now) {
+  viewer_canvas(ui, (cui_vec2){width, height}, footer_reveal_at(ui, now), ramp, NULL, NULL);
 }
 
 // The footer and fractal renderer use separate Wasm memories. Return the plot

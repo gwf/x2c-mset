@@ -56,6 +56,22 @@ async function probe(browser, origin, ratio) {
       await page.waitForTimeout(220);
     };
     await frame.waitForFunction(() => window.mandelbrotControls);
+    // Drive the HTML controls through keyboard focus, independently of canvas hit testing.
+    const rotation = frame.getByRole('slider',{name:'Rotate palette'});
+    await rotation.focus();
+    await rotation.press('ArrowRight');
+    assert.equal(await rotation.inputValue(),'5');
+    await rotation.press('Home');
+    assert.equal(await rotation.inputValue(),'0');
+    const tray = frame.getByRole('button',{name:'Palette settings'});
+    await tray.press('Enter');
+    assert.equal(await tray.getAttribute('aria-expanded'),'true');
+    const phase = frame.getByRole('slider',{name:'Phase',exact:true});
+    await phase.press('ArrowUp');
+    assert.equal(await phase.inputValue(),'1');
+    await frame.getByRole('button',{name:'Cancel palette changes'}).press('Enter');
+    assert.equal(await tray.getAttribute('aria-expanded'),'false');
+    assert.equal(await rotation.inputValue(),'0');
     await page.mouse.move(400,canvas.y+canvas.height-3);
     await click('tray');
     await frame.waitForFunction(() => !document.getElementById('knobs').hidden);

@@ -225,7 +225,7 @@ function zoomView(x, y, octaves) {
     dispatch();
   } else requestView();
 }
-slider.oninput = () => { core._view_depth(slider.valueAsNumber); update(); };
+function setDepth(value) { core._view_depth(value); update(); }
 // The embedding page owns the viewer frame, including its resize control.
 const fullscreenTarget = window.frameElement?.closest('[data-viewer-fullscreen]') ?? viewport;
 const fullscreenDocument = fullscreenTarget.ownerDocument;
@@ -262,7 +262,7 @@ paletteChanged(initialColors());
 resize();
 new ResizeObserver(resize).observe(canvas);
 window.onhashchange = () => location.reload();
-controls = await mountFooter(viewport, paletteChanged, fragment, zoomView, beginMove, moveView);
+controls = await mountFooter(viewport, paletteChanged, setDepth, fragment, zoomView, beginMove, moveView);
 if (window.frameElement) parent.postMessage({snapshotReady:true}, location.origin);
 if (params.has('test')) window.sharedViewer = {
   seek(x,y,z) { core._view_seek(x,y,z); update(); },

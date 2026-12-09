@@ -63,7 +63,7 @@ $(STILL_OUTPUT)/render.wasm: $(WEB_RENDER_SOURCES) Makefile web/wasm-cc $(WASM_R
 	  -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web,worker -sEXPORTED_FUNCTIONS=$(WEB_RENDER_EXPORTS) \
 	  -sEXPORTED_RUNTIME_METHODS=HEAPU8 -o "$(STILL_OUTPUT)/render.js"
 
-FOOTER_UI_EXPORTS := _footer_init,_footer_frame,_footer_pointer,_footer_key,_footer_mirror_focus,_footer_wheel,_plot_press,_plot_track,_plot_release,_plot_cancel,_footer_leave,_footer_focus,_footer_set_ramp_count,_footer_colors,_footer_positions,_footer_set_view,_footer_adjust,_footer_depth,_footer_popup,_footer_over_panel,_footer_over_info,_footer_bounds,_footer_events,_footer_post_notice,_mandelbrot_footer_state,_mandelbrot_footer_step
+FOOTER_UI_EXPORTS := _footer_init,_footer_frame,_footer_pointer,_footer_key,_footer_mirror_focus,_footer_wheel,_plot_press,_plot_track,_plot_release,_plot_cancel,_footer_leave,_footer_focus,_footer_set_ramp_count,_footer_colors,_footer_positions,_footer_set_view,_footer_adjust,_footer_depth,_footer_seek,_footer_dismiss,_footer_palette_changed,_footer_popup,_footer_over_panel,_footer_over_info,_footer_bounds,_footer_events,_footer_proximity,_footer_hide,_footer_reveal,_footer_over_strip,_footer_keyboard,_footer_ramp_key,_footer_post_notice,_mandelbrot_footer_state
 ifeq ($(wildcard $(STILL_OUTPUT)/footer-ui.js),)
 $(STILL_OUTPUT)/footer-ui.wasm: force-link
 endif

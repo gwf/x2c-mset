@@ -6,7 +6,7 @@
 
 static cui_gl_renderer *renderer;
 static cui_ctx *controls;
-extern void footer_web_draw(cui_ctx *ui, float width, float height, float reveal);
+extern void footer_web_draw(cui_ctx *ui, float width, float height, double now);
 
 extern void footer_bind_wheel(cui_ctx *ui);
 
@@ -28,11 +28,11 @@ int footer_init(void) {
     footer_bind_wheel(controls);
     return 1;
 }
-float footer_frame(float w, float h, float ratio, float dt, float reveal, int reduced_motion) {
+float footer_frame(float w, float h, float ratio, float dt, double now, int reduced_motion) {
     cui_set_viewport(controls, w, h, ratio);
     cui_set_reduced_motion(controls, reduced_motion);
     cui_begin_frame(controls, dt);
-    footer_web_draw(controls, w, h, reveal);
+    footer_web_draw(controls, w, h, now);
     cui_end_frame(controls);
     glClearColor(0,0,0,0);
     glClear(GL_COLOR_BUFFER_BIT);

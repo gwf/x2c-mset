@@ -22,6 +22,26 @@ static void _check_canvas(ColorRamp &ramp) {
     viewer_canvas(ui, (cui_vec2){320, 240}, 1, ramp, NULL, NULL);
     screen.end();
   }
+  // Use the same monotonic clock for input and drawing, including the idle interval.
+  footer_proximity(239, 240, true, false, true, 1);
+  footer_reveal_at(ui, 1);
+  _require(fabs(footer_reveal_at(ui, 1.09) - .875) < .001, "footer entry curve");
+  footer_hide(1.09, false);
+  _require(footer_reveal_at(ui, 1.33) == 1, "footer hid before the hover delay");
+  footer_reveal_at(ui, 1.35);
+  float leaving = footer_reveal_at(ui, 1.42);
+  _require(fabs(leaving - .875) < .001, "footer exit curve");
+  footer_proximity(239, 240, true, false, true, 1.42);
+  _require(footer_reveal_at(ui, 1.42) == leaving, "reversing the footer jumped");
+  footer_keyboard(true, 1.5);
+  _require(!footer_hide(1.5, false), "focused footer scheduled a hide");
+  footer_keyboard(false, 1.5);
+  cui_set_reduced_motion(ui, true);
+  _require(footer_reveal_at(ui, 1.76) == 0, "reduced motion kept the closing animation");
+  _require((footer_proximity(239, 240, false, true, false, 2) & REVEAL_TOUCH) != 0,
+           "first touch activated the closed row");
+  footer_hide(2, true);
+  _require(footer_reveal_at(ui, 4.19) == 1 && footer_reveal_at(ui, 4.21) == 0, "touch hide delay");
   CanvasGesture g = {0};
   _require(!g.press(ui, 1, 2, 230, 640, 480, true), "toolbar padding started a plot drag");
   _require(g.press(ui, 1, 80, 100, 640, 480, true), "plot press was lost");

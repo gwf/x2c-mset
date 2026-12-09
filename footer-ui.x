@@ -10,6 +10,7 @@ enum {
   STOPS, CYCLES, PHASE, SATURATION, CONTRAST, BRIGHTNESS,
   ACCEPT_PALETTE, RESET_PALETTE, CANCEL_PALETTE, REPO_LINK, CONTROL_COUNT
 };
+enum { PALETTE_CHANGED = CONTROL_COUNT };
 enum { INFO_OPEN = 1, PALETTE_OPEN = 2 };
 
 static cui_rect bounds[CONTROL_COUNT];
@@ -23,6 +24,66 @@ static bool close_palette, dismissing_tray;
 static int mirror_focus;
 // footer.js reports what a Post click did: 1 copied the image, 2 could not.
 static int post_notice;
+
+// The host supplies monotonic seconds for input and drawing, including after idle.
+static bool expanded, keyboard_visible, reveal_target;
+static double hide_at, previous_frame, reveal_phase;
+
+bool footer_reveal(void) {
+  bool changed = !expanded;
+  hide_at = 0;
+  expanded = true;
+  return changed;
+}
+
+bool footer_hide(double now, bool touch) {
+  if (!expanded || keyboard_visible || hide_at) return false;
+  hide_at = now + (touch ? 2.2 : .25);
+  return true;
+}
+
+void footer_mouse_focus(void) { keyboard_visible = false; }
+
+void footer_keyboard(bool focused, double now) {
+  keyboard_visible = focused;
+  if (focused) footer_reveal();
+  else footer_hide(now, false);
+}
+
+// The host captures the first touch in the closed strip until release.
+enum { FOOTER_ZONE = 1, REVEAL_TOUCH = 2, REDRAW_FOOTER = 4 };
+int footer_proximity(double y, double height, bool mouse, bool down, bool hover, double now) {
+  if (y >= height - (expanded ? 64 : 24)) {
+    int result = FOOTER_ZONE;
+    if (down && !mouse && !expanded) result |= REVEAL_TOUCH;
+    if ((down || mouse) && footer_reveal()) result |= REDRAW_FOOTER;
+    return result;
+  }
+  return hover && footer_hide(now, false) ? REDRAW_FOOTER : 0;
+}
+
+bool footer_over_strip(double y, double height) => y >= height - (expanded ? 56 : 22);
+
+float footer_reveal_at(Ui ui, double now) {
+  if (hide_at && now >= hide_at) {
+    expanded = false;
+    hide_at = 0;
+  }
+  if (hide_at) cui_request_wakeup(ui, hide_at - now);
+  bool target = expanded || ui.popover_is_open("palette");
+  double elapsed = target == reveal_target ? fmax(0, now - previous_frame) : 0;
+  previous_frame = now;
+  reveal_target = target;
+  // Keep the current position when the mouse reverses a partially open row.
+  if (reveal_phase != target) {
+    if (cui_theme_get(ui).motion == 0) reveal_phase = target;
+    else if (target) reveal_phase = fmin(1, reveal_phase + elapsed / .180);
+    else reveal_phase = fmax(0, reveal_phase - elapsed / .140);
+    cui_request_redraw(ui);
+  }
+  double closed = 1 - reveal_phase;
+  return 1 - closed * closed * closed;
+}
 
 void footer_draw(Ui ui, cui_vec2 size, float reveal, ColorRamp &ramp) {
   context = ui;
@@ -66,6 +127,8 @@ static void _mark(Ui ui, int id) {
 }
 
 static void _changed(int id) { events |= 1u << id; }
+bool footer_palette_changed(unsigned actions) => (actions & (1u << PALETTE_CHANGED)) != 0;
+
 unsigned footer_events(void) {
   unsigned result = events;
   events = 0;
@@ -105,13 +168,22 @@ float footer_depth(void) => depth;
 static void _restore_palette(void) {
   if (editing) {
     *editing = opening;
-    _changed(RESET_PALETTE);
+    _changed(PALETTE_CHANGED);
   }
 }
 
 void footer_adjust(int id, int v) {
   MapSettings *s = mandelbrot_footer_state();
   switch (id) {
+  case NEXT:
+  case PREVIOUS:
+    if (editing) {
+      _restore_palette();
+      editing = NULL;
+      close_palette = true;
+    }
+    mandelbrot_footer_step(id == NEXT ? 1 : -1);
+    break;
   case RAMP:
   case PHASE:
     if ((v % 360 + 360) % 360 == (int)s.rotation) return;
@@ -156,8 +228,16 @@ void footer_adjust(int id, int v) {
     }
     context.popover_toggle("palette");
     return;
+  default:
+    return;
   }
-  _changed(id);
+  _changed(PALETTE_CHANGED);
+}
+
+void footer_dismiss(void) {
+  int popup = footer_popup();
+  if (popup & PALETTE_OPEN) footer_adjust(ACCEPT_PALETTE, 0);
+  if (popup & INFO_OPEN) context.popover_close("info");
 }
 
 static void _paint_ramp(Ui ui, cui_rect r, void *user) {
@@ -190,6 +270,19 @@ static void _paint_ramp(Ui ui, cui_rect r, void *user) {
   }
 }
 
+bool footer_ramp_key(int key) {
+  int angle = mandelbrot_footer_state().rotation;
+  switch (key) {
+  case CUI_KEY_LEFT: angle -= 5; break;
+  case CUI_KEY_RIGHT: angle += 5; break;
+  case CUI_KEY_HOME: angle = 0; break;
+  case CUI_KEY_END: angle = 359; break;
+  default: return false;
+  }
+  footer_adjust(RAMP, angle);
+  return true;
+}
+
 static void _ramp(Ui ui, ColorRamp &ramp) {
   static float origin;
   static int angle;
@@ -209,11 +302,8 @@ static void _ramp(Ui ui, ColorRamp &ramp) {
   else
     dragging = false;
   if (cui_component_has_input(ui, ui.last_id())) {
-    int value = mandelbrot_footer_state().rotation;
-    if (ui.key_pressed(CUI_KEY_LEFT)) footer_adjust(RAMP, value - 5);
-    if (ui.key_pressed(CUI_KEY_RIGHT)) footer_adjust(RAMP, value + 5);
-    if (ui.key_pressed(CUI_KEY_HOME)) footer_adjust(RAMP, 0);
-    if (ui.key_pressed(CUI_KEY_END)) footer_adjust(RAMP, 359);
+    const int keys[] = {CUI_KEY_LEFT, CUI_KEY_RIGHT, CUI_KEY_HOME, CUI_KEY_END};
+    for (int i = 0; i < 4; i++) if (ui.key_pressed(keys[i])) footer_ramp_key(keys[i]);
   }
 }
 // Match the stock slider's 22-point hit area and its nine-point end insets.
@@ -224,6 +314,13 @@ static void _paint_depth(Ui ui, cui_rect r, void *unused) {
   ui.draw_rect(cui_rect.of(x: r.x, y: cy - 1, w: cx - r.x, h: 2), CUI_CORNERS(1),
                CUI_RGBA(0xf1e9df79));
   cui_draw_circle(ui, (cui_vec2){cx, cy}, 5, CUI_RGBA(0xf9f2e7c4));
+}
+
+void footer_seek(float value) {
+  float position = roundf(fminf(1, fmaxf(0, value)) * 1000) / 1000;
+  if (position == depth) return;
+  depth = position;
+  _changed(DEPTH);
 }
 
 static void _zoom_slider(Ui ui) {
@@ -240,13 +337,7 @@ static void _zoom_slider(Ui ui) {
     if (ui.key_pressed(CUI_KEY_HOME)) value = 0;
     if (ui.key_pressed(CUI_KEY_END)) value = 1;
   }
-  if (value != depth) {
-    value = roundf(fminf(1, fmaxf(0, value)) * 1000) / 1000;
-    if (value != depth) {
-      depth = value;
-      _changed(DEPTH);
-    }
-  }
+  if (value != depth) footer_seek(value);
   _mark(ui, DEPTH);
   if (cui_focus_visible(ui, ui.last_id()))
     cui_draw_rect_border(ui, hit.rect, CUI_CORNERS(3), CUI_RGBA(0), CUI_RGB(0xc9dfff), 1);
@@ -403,9 +494,9 @@ static void _toolbar_buttons(Ui ui, float reveal, ColorRamp &ramp) {
     ui.row (width: fill, height: 34, gap: 2, pad_bottom: 4, align: center) {
       if (ui.icon_button(chevron_left, size: sm, disabled: mandelbrot_footer_state().index == 0,
                          tooltip: "Previous palette"))
-        _changed(PREVIOUS);
+        footer_adjust(PREVIOUS, 0);
       _mark(ui, PREVIOUS);
-      if (ui.icon_button(chevron_right, size: sm, tooltip: "Next palette")) _changed(NEXT);
+      if (ui.icon_button(chevron_right, size: sm, tooltip: "Next palette")) footer_adjust(NEXT, 0);
       _mark(ui, NEXT);
       ui.box (width: fill, pad_x: 6) { _ramp(ui, ramp); }
       if (ui.icon_button(sliders_horizontal, size: sm, tooltip: "Palette settings"))

@@ -17,9 +17,9 @@ typedef struct Explorer {
   cui_texture texture;
   int texture_width, texture_height;
   CanvasGesture gesture;
-  bool inside, keyboard_controls;
+  bool inside;
   cui_vec2 pointer, down;
-  double last_click, last_camera_change, last_zoom_change, reveal, density;
+  double last_click, last_camera_change, last_zoom_change, density;
   Navigation nav;
 } Explorer;
 
@@ -77,10 +77,11 @@ static bool _draw_frame(Explorer &e) {
   if (e.raster.present(now, .5) && !_upload_texture(e)) return false;
 
   double max_zoom = e.nav.max_zoom(w, h);
-  _draw_controls(e, size, max_zoom);
+  footer_set_view(log(e.nav.zoom) / log(max_zoom), mset_is_fullscreen(e.window));
+  viewer_canvas(e.ui, size, footer_reveal_at(e.ui, now), e.ramp, _paint, &e);
   unsigned events = footer_events();
   if (events && !_handle_controls(e, events, max_zoom)) return false;
-  if (e.raster.motion.active || e.raster.fading || e.workers.active || e.raster.step || events || (e.reveal > 0 && e.reveal < 1))
+  if (e.raster.motion.active || e.raster.fading || e.workers.active || e.raster.step || events)
     cui_request_redraw(e.ui);
   return true;
 }
@@ -102,25 +103,10 @@ static bool _upload_texture(Explorer &e) {
   return true;
 }
 
-static void _draw_controls(Explorer &e, cui_vec2 size, double max_zoom) {
-  Ui ui = e.ui;
-  bool show = (e.inside && e.pointer.y >= size.y - 58) || (footer_popup() & PALETTE_OPEN) || e.keyboard_controls;
-  double change = fmin(1, cui_delta_time(ui) / .16);
-  e.reveal = show ? fmin(1, e.reveal + change) : fmax(0, e.reveal - change);
-  footer_set_view(log(e.nav.zoom) / log(max_zoom), mset_is_fullscreen(e.window));
-  viewer_canvas(ui, size, e.reveal, e.ramp, _paint, &e);
-}
-
 static bool _handle_controls(Explorer &e, unsigned events, double max_zoom) {
   if (events & (1u << FULLSCREEN)) mset_fullscreen(e.window);
   if (events & (1u << DEPTH)) e.nav.depth(footer_depth(), max_zoom);
-  if (events & (1u << NEXT)) mandelbrot_footer_step(1, arc4random());
-  if (events & (1u << PREVIOUS)) mandelbrot_footer_step(-1, 0);
-  unsigned palette_events = (1u << NEXT) | (1u << PREVIOUS) | (1u << RAMP) | (1u << RESET_PALETTE);
-  for (int id = STOPS; id <= BRIGHTNESS; id++) palette_events |= 1u << id;
-  if (events & palette_events) {
-    if (!_apply_palette(e)) return false;
-  }
+  if (footer_palette_changed(events) && !_apply_palette(e)) return false;
   _share(e, events);
   return true;
 }
@@ -159,8 +145,12 @@ static bool _viewer_input(Ui ui, const cui_input_event *ev, void *user) {
   Explorer *e = user;
   switch (ev.kind) {
   case CUI_INPUT_MOUSE_MOVE: {
-    e.keyboard_controls = false;
     if (e.gesture.track(0, ev.position.x, ev.position.y, 1)) _apply_move(*e);
+    else {
+      double now = Time.monotonic().total_seconds();
+      footer_mouse_focus();
+      footer_proximity(ev.position.y, ui.viewport_size().y, true, false, !ui.mouse_down(CUI_MOUSE_LEFT), now);
+    }
     e.pointer = ev.position;
     e.inside = true;
     break;
@@ -185,6 +175,7 @@ static bool _viewer_input(Ui ui, const cui_input_event *ev, void *user) {
       e.down = e.pointer;
       return true;
     }
+    if (e.inside) footer_proximity(e.pointer.y, ui.viewport_size().y, true, true, false, Time.monotonic().total_seconds());
     break;
   case CUI_INPUT_SCROLL: {
     WheelZoom zoom;
@@ -196,13 +187,17 @@ static bool _viewer_input(Ui ui, const cui_input_event *ev, void *user) {
     break;
   }
   case CUI_INPUT_KEY:
-    if (ev.down && ev.key == CUI_KEY_TAB) e.keyboard_controls = true;
+    if (ev.down && ev.key == CUI_KEY_TAB) footer_keyboard(true, Time.monotonic().total_seconds());
     break;
   case CUI_INPUT_MOUSE_LEAVE:
     e.inside = false;
+    footer_hide(Time.monotonic().total_seconds(), false);
     break;
   case CUI_INPUT_FOCUS:
-    if (!ev.focused) e.gesture.count = 0;
+    if (!ev.focused) {
+      e.gesture.count = 0;
+      footer_keyboard(false, Time.monotonic().total_seconds());
+    }
     break;
   default:
     break;

@@ -69,9 +69,7 @@ bool CanvasGesture.press(CanvasGesture &g, Ui ui, int id, double x, double y, in
     g.rect = cui_get_rect(ui, cui_make_id(ui, "fractal"));
     if (!primary || !_on_plot(ui, g.rect, x, y)) return false;
     g.pixels_per_point = (PlotPoint){w / (double)g.rect.w, h / (double)g.rect.h};
-    int popup = footer_popup();
-    if (popup & PALETTE_OPEN) footer_adjust(ACCEPT_PALETTE, 0);
-    if (popup & INFO_OPEN) footer_adjust(INFO, 0);
+    footer_dismiss();
   }
   g.ids[g.count] = id;
   g.points[g.count] = _raster_point(g, x, y);
