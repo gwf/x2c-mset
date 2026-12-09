@@ -48,12 +48,38 @@ const WheelZoom *footer_wheel(double x, double y, double dx, double dy, int mode
 
 static CanvasGesture gesture;
 
-int plot_press(int id, double x, double y, int w, int h, bool primary) =>
-  gesture.press(controls, id, x, y, w, h, primary) ? gesture.count : 0;
+// Translate the routed result to CUI input. The DOM adapter captures the
+// pointer and presents the camera in the renderer's separate Wasm instance.
+enum { POINTER_DOWN, POINTER_MOVE, POINTER_UP, POINTER_CANCEL, POINTER_EXIT };
 
-const PlotMove *plot_track(int id, double x, double y) =>
-  gesture.track(id, x, y, 1) ? &gesture.move : NULL;
+int viewer_pointer(int phase, int id, double x, double y, int w, int h, bool mouse,
+                   bool primary, bool held, int mods, double now) {
+  int target;
+  switch (phase) {
+  case POINTER_DOWN: target = gesture.down(controls, id, x, y, w, h, mouse, primary, now); break;
+  case POINTER_MOVE: target = gesture.motion(controls, id, x, y, mouse, primary, held, now); break;
+  case POINTER_UP: case POINTER_CANCEL: target = gesture.up(id, mouse, now); break;
+  case POINTER_EXIT: target = gesture.leave(now); break;
+  default: return POINTER_NONE;
+  }
+  if (target == POINTER_FOOTER) {
+    cui_input_key(controls, 0, false, mods);
+    cui_input_mouse_move(controls, phase == POINTER_CANCEL ? -1 : x, phase == POINTER_CANCEL ? -1 : y);
+    if (phase != POINTER_MOVE) cui_input_mouse_button(controls, CUI_MOUSE_LEFT, phase == POINTER_DOWN);
+  } else if (target == POINTER_LEAVE) cui_input_mouse_leave(controls);
+  return target;
+}
 
-// -1 for an unrelated pointer, otherwise the number of contacts still held.
-int plot_release(int id) => gesture.release(id) ? gesture.count : -1;
+int viewer_cursor(double x, double y, double height) => gesture.cursor(x, y, height);
+int plot_contacts(void) => gesture.count;
+const PlotMove *plot_move(void) => &gesture.move;
+bool footer_held(void) => gesture.footer_owner == POINTER_FOOTER;
 void plot_cancel(void) { gesture.count = 0; }
+void viewer_blur(void) {
+  if (gesture.footer_owner == POINTER_FOOTER) {
+    cui_input_mouse_move(controls, -1, -1);
+    cui_input_mouse_button(controls, CUI_MOUSE_LEFT, false);
+  }
+  gesture = (CanvasGesture){0};
+  cui_input_mouse_leave(controls);
+}

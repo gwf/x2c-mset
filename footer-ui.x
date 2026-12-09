@@ -135,6 +135,14 @@ unsigned footer_events(void) {
   return result;
 }
 cui_rect *footer_bounds(void) => bounds;
+int footer_control_at(double x, double y) {
+  for (int id = 1; id < CONTROL_COUNT; id++) {
+    cui_rect b = bounds[id];
+    if (x >= b.x && y >= b.y && x < b.x + b.w && y < b.y + b.h) return id;
+  }
+  return 0;
+}
+
 int footer_popup(void) {
   if (!context) return 0;
   int info = context.popover_is_open("info") ? INFO_OPEN : 0;
@@ -143,6 +151,7 @@ int footer_popup(void) {
 }
 
 int footer_over_panel(float x, float y) {
+  if (!context) return 0;
   const char *ids[] = {"info", "palette"};
   for (int i = 0; i < 2; i++) {
     if (!context.popover_is_open(ids[i])) continue;

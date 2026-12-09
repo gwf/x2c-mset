@@ -43,17 +43,23 @@ static void _check_canvas(ColorRamp &ramp) {
   footer_hide(2, true);
   _require(footer_reveal_at(ui, 4.19) == 1 && footer_reveal_at(ui, 4.21) == 0, "touch hide delay");
   CanvasGesture g = {0};
-  _require(!g.press(ui, 1, 2, 230, 640, 480, true), "toolbar padding started a plot drag");
-  _require(g.press(ui, 1, 80, 100, 640, 480, true), "plot press was lost");
-  _require(g.track(1, 95.5, 230, 1), "crossing the toolbar released the drag");
+  _require(g.down(ui, 1, 2, 230, 640, 480, true, true, 5) == POINTER_FOOTER, "toolbar padding routed to plot");
+  _require(g.down(ui, 2, 80, 100, 640, 480, false, false, 5) == POINTER_NONE, "second contact stole footer drag");
+  _require(g.up(2, false, 5) == POINTER_NONE, "unrelated release ended footer drag");
+  _require(g.motion(ui, 1, 80, 100, true, true, true, 5) == POINTER_FOOTER, "footer lost drag over plot");
+  _require(g.up(1, true, 5) == POINTER_FOOTER, "footer lost release");
+  _require(g.down(ui, 1, 80, 100, 640, 480, false, true, 6) == POINTER_PLOT, "plot press was lost");
+  _require(g.motion(ui, 1, 95.5, 230, false, true, true, 6) == POINTER_PLOT, "crossing the toolbar released the drag");
   _require(g.move.from.x == 160 && g.move.to.x == 191 && g.move.to.y == 460, "drag anchor or density");
-  _require(g.press(ui, 2, 145.5, 230, 640, 480, false), "second contact lost over toolbar");
-  _require(!g.press(ui, 3, 150, 100, 640, 480, false), "third contact replaced a pinch contact");
-  _require(g.track(2, 195.5, 230, 1), "pinch move was lost");
+  _require(g.down(ui, 2, 145.5, 230, 640, 480, false, false, 6) == POINTER_PLOT, "second contact lost over toolbar");
+  _require(g.down(ui, 3, 150, 100, 640, 480, false, false, 6) == POINTER_NONE, "third contact replaced a pinch contact");
+  _require(g.motion(ui, 2, 195.5, 230, false, false, true, 6) == POINTER_PLOT, "pinch move was lost");
   _require(g.move.from.x == 241 && g.move.to.x == 291 && g.move.factor == 2, "pinch center or ratio");
-  _require(g.release(1) && g.track(2, 197.5, 232, 1), "surviving contact lost after first release");
+  _require(g.up(1, false, 6) == POINTER_PLOT && g.motion(ui, 2, 197.5, 232, false, false, true, 6) == POINTER_PLOT,
+           "surviving contact lost after first release");
   _require(g.move.from.x == 391 && g.move.to.x == 395 && g.move.factor == 1, "pinch to pan jumped");
-  _require(g.release(2) && !g.track(2, 100, 100, 1), "released pointer moved the view");
+  _require(g.up(2, false, 6) == POINTER_PLOT && g.motion(ui, 2, 100, 100, false, false, true, 6) == POINTER_NONE,
+           "released contact moved the view");
 }
 
 static void _settle(Raster &r) {

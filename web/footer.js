@@ -40,9 +40,9 @@ export async function mountFooter(viewport, setPalette, setDepth, viewFragment, 
   let lastView, paletteKey, popup = 0;
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let layoutFrames = 0;
-  let raf, wakeup, pointer, revealPointer, slider, hovering, previousTime = performance.now();
+  let raf, wakeup, slider, previousTime = performance.now();
   let rect = overlay.getBoundingClientRect(), frames = 0;
-  let mouse, pressedControl;
+  let mouse;
   const paletteNames = ['rotation', 'stops', 'cycles', 'phase', 'saturation', 'contrast', 'brightness'];
   const depth = elements[names.indexOf('depth')];
 
@@ -127,7 +127,7 @@ export async function mountFooter(viewport, setPalette, setDepth, viewFragment, 
         const position = el.valueAsNumber;
         if (el.value !== previous) {
           emit(el,'input');
-          if (pointer !== undefined) slider = el;
+          if (wasm._footer_held()) slider = el;
           else emit(el,'change');
         }
         setDepth(position);
@@ -174,119 +174,62 @@ export async function mountFooter(viewport, setPalette, setDepth, viewFragment, 
     const [x,y,w,h] = values;
     return {x,y,w,h};
   }
-  function controlAt(x,y) {
-    for (let i=1;i<elements.length;i++) {
-      const b = bounds(i);
-      if (b.w && x >= b.x && x < b.x+b.w && y >= b.y && y < b.y+b.h) return names[i];
-    }
-  }
-  function isDial(name) {return name && name !== 'rotation' && paletteNames.includes(name);}
+  // Match the CanvasGesture routing results and CUI cursor constants.
+  const route = {none:0, plot:1, footer:2, reveal:3, leave:4, redraw:5};
+  const cursors = ['default','pointer','text','ew-resize','ns-resize'];
   function updateCursor() {
-    const {x,y} = mouse;
-    const name = pressedControl ?? controlAt(x,y);
-    let cursor = 'crosshair';
-    if (isDial(name)) cursor = 'ns-resize';
-    else if (name === 'rotation' || name === 'depth') cursor = 'ew-resize';
-    else if (name) cursor = byId(name)?.disabled ? 'default' : 'pointer';
-    else if (wasm._footer_over_strip(y,rect.height) || (popup && wasm._footer_over_panel(x,y))) cursor = 'default';
+    const cursor = cursors[wasm._viewer_cursor(mouse.x,mouse.y,rect.height)] ?? 'crosshair';
     if (cursor !== viewport.style.getPropertyValue('--viewer-cursor'))
       viewport.style.setProperty('--viewer-cursor',cursor);
   }
   function reveal() { if (wasm._footer_reveal()) {draw(); schedule();} }
-  function hide(touch) { if (wasm._footer_hide(performance.now()/1000,touch)) schedule(); }
   const modifiers = e => Number(e.shiftKey) + 2*Number(e.ctrlKey) + 4*Number(e.altKey) + 8*Number(e.metaKey);
   function consume(e) { e.preventDefault(); e.stopImmediatePropagation(); }
+  const phases = {pointerdown:0, pointermove:1, pointerup:2, pointercancel:3, lostpointercapture:3, pointerleave:4};
   function handlePointer(e) {
-    if (e.type === 'pointerdown' && e.button !== 0) return;
+    // HTML buttons and ranges keep their native focus and activation.
+    if (e.target !== canvas && e.target !== overlay && e.target !== viewport) return;
+    const phase = phases[e.type];
+    if (phase === 0 && e.button !== 0) return;
     rect = overlay.getBoundingClientRect();
-    const x=e.clientX-rect.left, y=e.clientY-rect.top;
-    if (pointer === undefined) {
-      if (e.type === 'pointerdown' && e.target === canvas) {
-        const contacts = wasm._plot_press(e.pointerId,x,y,canvas.width,canvas.height,e.isPrimary);
-        if (contacts) {
-          canvas.setPointerCapture(e.pointerId);
-          beginMove(contacts);
-          if (popup) { draw(); schedule(); }
-          e.preventDefault();
-          return;
-        }
-      }
-      if (e.type === 'pointermove' && e.buttons) {
-        const command = wasm._plot_track(e.pointerId,x,y);
-        if (command) moveView(...new Float64Array(wasm.HEAPU8.buffer,Number(command),5));
-        return;
-      }
-      if (e.type === 'pointerup' || e.type === 'pointercancel' || e.type === 'lostpointercapture') {
-        const remaining = wasm._plot_release(e.pointerId);
-        if (remaining > 0) beginMove(remaining);
-        return;
-      }
-    }
-    if (!e.isPrimary) return;
-    if (e.pointerType === 'mouse') {mouse = {x,y}; updateCursor();}
-    const down=e.type==='pointerdown', move=e.type==='pointermove';
-    const proximity = (down || move) ? wasm._footer_proximity(y,rect.height,e.pointerType==='mouse',down,move && !e.buttons,
-      performance.now()/1000) : 0;
-    const zone = proximity & 1;
-    if (proximity & 4) {draw(); schedule();}
-    if (proximity & 2) {
-      revealPointer = pointer = e.pointerId;
-      overlay.setPointerCapture(pointer);
-    }
-    if (e.pointerId === revealPointer) {
-      consume(e);
-      if (!down && !move) { revealPointer = pointer = undefined; hide(true); }
-      return;
-    }
-    const name = controlAt(x,y);
-    const over = zone || name || (popup && wasm._footer_over_panel(x,y)) ||
-      (move && wasm._footer_over_info(x,y));
-    const probeOutside = down && popup && !over;
-    if (down && (popup & 2) && !name && !wasm._footer_over_panel(x,y)) {
-      wasm._footer_dismiss(); draw(); schedule();
-      if (!zone) return;
-    } else if (probeOutside) {
-      // Give CUI an outside press so it can dismiss the open card.
-      wasm._footer_pointer(x,y,1); draw();
-      if (!popup) { wasm._footer_pointer(x,y,0); draw(); return; }
-    }
-    if (pointer !== e.pointerId && !over && !popup) {
-      if (hovering) {hovering=false; wasm._footer_leave(); schedule();}
-      return;
-    }
-    if (!move && !down && pointer !== e.pointerId) return;
-    consume(e); hovering=true;
-    if (down) {
-      pointer=e.pointerId;
-      pressedControl = name;
-      overlay.focus({preventScroll:true});
-      overlay.setPointerCapture(pointer);
-    }
-    if (!probeOutside) {
-      const cancelled = e.type === 'pointercancel' || e.type === 'lostpointercapture';
-      wasm._footer_key(0,0,modifiers(e));
-      wasm._footer_pointer(cancelled ? -1 : x,cancelled ? -1 : y,move ? -1 : Number(down));
-      draw();
-    }
-    if (!move && !down) {
-      pointer=undefined; pressedControl=undefined;
-      if (mouse) updateCursor();
-      if (slider) {emit(slider,'change'); slider=undefined;}
-      if (e.pointerType !== 'mouse') hide(true);
-    }
-  }
-  for (const type of ['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture'])
-    viewport.addEventListener(type,handlePointer,true);
-  window.addEventListener('blur', () => wasm._plot_cancel());
-  viewport.addEventListener('pointerleave', () => {
-    if (pointer === undefined) {
+    const x = e.clientX-rect.left, y = e.clientY-rect.top, isMouse = e.pointerType === 'mouse';
+    const target = wasm._viewer_pointer(phase,e.pointerId,x,y,canvas.width,canvas.height,
+      isMouse,e.isPrimary,!!e.buttons,modifiers(e),performance.now()/1000);
+    if (phase === 4) {
       mouse = undefined;
       viewport.style.removeProperty('--viewer-cursor');
-      wasm._footer_leave();
-      hide(false);
-      if (hovering) schedule();
-      hovering=false;
+    } else if (isMouse && phase < 3) {
+      mouse = {x,y};
+      updateCursor();
     }
+    if (target === route.none) return;
+    if (target === route.redraw || target === route.leave) {schedule(); return;}
+    if (phase === 0) {
+      const owner = target === route.plot ? canvas : overlay;
+      if (target === route.footer) overlay.focus({preventScroll:true});
+      owner.setPointerCapture(e.pointerId);
+    }
+    if (target === route.plot) {
+      if (phase === 1) moveView(...new Float64Array(wasm.HEAPU8.buffer,Number(wasm._plot_move()),5));
+      else {
+        const contacts = wasm._plot_contacts();
+        if (contacts) beginMove(contacts);
+        if (phase === 0 && popup) {draw(); schedule();}
+      }
+      e.preventDefault();
+      return;
+    }
+    consume(e);
+    if (target === route.footer || target === route.reveal) draw();
+    if (phase >= 2 && slider) {emit(slider,'change'); slider=undefined;}
+  }
+  for (const type of Object.keys(phases)) {
+    viewport.addEventListener(type,handlePointer,type !== 'pointerleave');
+  }
+  window.addEventListener('blur', () => {
+    wasm._viewer_blur();
+    if (slider) {emit(slider,'change'); slider=undefined;}
+    schedule();
   });
   viewport.addEventListener('wheel', e => {
     const r=overlay.getBoundingClientRect(), x=e.clientX-r.left, y=e.clientY-r.top;

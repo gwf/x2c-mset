@@ -328,6 +328,28 @@ async function pinch(browser, origin) {
     assert(dispatches.length >= 2, 'Chrome delivered moves from the two contacts');
     assert(!dispatches.includes(true), 'Each contact must wait for the combined pinch frame');
     assert.deepEqual(await page.evaluate(readView),start,'Reversing the pinch restores the starting view');
+
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await page.getByRole('button',{name:'Palette settings'}).press('Enter');
+    const phase = page.getByRole('slider',{name:'Phase',exact:true});
+    await page.waitForFunction(async () => {
+      const b = mandelbrotControls.bounds('phase');
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return b.w > 0 && b.y === mandelbrotControls.bounds('phase').y;
+    });
+    const {x,y,w,h} = await page.evaluate(() => mandelbrotControls.bounds('phase'));
+    const dial = {id:1,x:x+w/2,y:y+h/2}, outside = {id:2,x:80,y:70};
+    const contacts = (type,...touchPoints) => cdp.send('Input.dispatchTouchEvent',{type,touchPoints});
+    const initial = await phase.inputValue();
+    await contacts('touchStart',dial);
+    await contacts('touchStart',dial,outside);
+    await contacts('touchMove',dial,{...outside,x:100,y:85});
+    assert.equal(await phase.inputValue(),initial,'Second contact must leave the held dial alone');
+    await contacts('touchMove',{...dial,y:dial.y-110},{...outside,x:100,y:85});
+    await page.waitForFunction(v => document.getElementById('phase').value !== v,initial,{timeout:3000});
+    await contacts('touchEnd');
+    assert.deepEqual((await page.evaluate(readView)).camera,start.camera,'A second contact cannot start a plot drag');
+
   } finally { await page.close(); }
 }
 

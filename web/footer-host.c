@@ -39,10 +39,5 @@ float footer_frame(float w, float h, float ratio, float dt, double now, int redu
     cui_gl_render(renderer,cui_get_draw_data(controls),false);
     return cui_needs_redraw(controls) ? 0 : cui_next_wakeup(controls);
 }
-void footer_pointer(float x,float y,int button) {
-    cui_input_mouse_move(controls,x,y);
-    if (button>=0) cui_input_mouse_button(controls,CUI_MOUSE_LEFT,button!=0);
-}
 void footer_key(int key, int down, int mods) { cui_input_key(controls,key,down,mods); }
-void footer_leave(void) { cui_input_mouse_leave(controls); }
 void footer_focus(int active) { cui_input_focus(controls,active); }

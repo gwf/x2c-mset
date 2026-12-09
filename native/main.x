@@ -145,24 +145,21 @@ static bool _viewer_input(Ui ui, const cui_input_event *ev, void *user) {
   Explorer *e = user;
   switch (ev.kind) {
   case CUI_INPUT_MOUSE_MOVE: {
-    if (e.gesture.track(0, ev.position.x, ev.position.y, 1)) _apply_move(*e);
-    else {
-      double now = Time.monotonic().total_seconds();
-      footer_mouse_focus();
-      footer_proximity(ev.position.y, ui.viewport_size().y, true, false, !ui.mouse_down(CUI_MOUSE_LEFT), now);
-    }
+    if (!e.gesture.count) footer_mouse_focus();
+    int target = e.gesture.motion(ui, 0, ev.position.x, ev.position.y, true, true,
+                                  ui.mouse_down(CUI_MOUSE_LEFT), Time.monotonic().total_seconds());
+    if (target == POINTER_PLOT) _apply_move(*e);
     e.pointer = ev.position;
     e.inside = true;
     break;
   }
   case CUI_INPUT_MOUSE_BUTTON:
     if (ev.button != CUI_MOUSE_LEFT) break;
-    if (!ev.down) {
-      if (e.gesture.release(0)) return true;
-      break;
-    }
-    if (e.inside && !e.gesture.count && e.gesture.press(ui, 0, e.pointer.x, e.pointer.y,
-        e.raster.camera.width, e.raster.camera.height, true)) {
+    if (!ev.down) return e.gesture.up(0, true, Time.monotonic().total_seconds()) != POINTER_FOOTER;
+    if (!e.inside || e.gesture.count) return true;
+    int target = e.gesture.down(ui, 0, e.pointer.x, e.pointer.y, e.raster.camera.width,
+                                e.raster.camera.height, true, true, Time.monotonic().total_seconds());
+    if (target == POINTER_PLOT) {
       _begin_move(*e);
       double now = Time.monotonic().total_seconds();
       if (now - e.last_click < .35 && hypot(e.pointer.x - e.down.x, e.pointer.y - e.down.y) < 5) {
@@ -175,8 +172,7 @@ static bool _viewer_input(Ui ui, const cui_input_event *ev, void *user) {
       e.down = e.pointer;
       return true;
     }
-    if (e.inside) footer_proximity(e.pointer.y, ui.viewport_size().y, true, true, false, Time.monotonic().total_seconds());
-    break;
+    return target != POINTER_FOOTER;
   case CUI_INPUT_SCROLL: {
     WheelZoom zoom;
     Camera c = e.raster.camera;
@@ -191,11 +187,11 @@ static bool _viewer_input(Ui ui, const cui_input_event *ev, void *user) {
     break;
   case CUI_INPUT_MOUSE_LEAVE:
     e.inside = false;
-    footer_hide(Time.monotonic().total_seconds(), false);
+    e.gesture.leave(Time.monotonic().total_seconds());
     break;
   case CUI_INPUT_FOCUS:
     if (!ev.focused) {
-      e.gesture.count = 0;
+      e.gesture = (CanvasGesture){0};
       footer_keyboard(false, Time.monotonic().total_seconds());
     }
     break;
