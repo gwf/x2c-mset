@@ -76,7 +76,6 @@ int view_accept(void) {
 typedef struct ProjectionLayer {
   double pixels, cols, rows, x, y, scale, step, left, top, right, bottom, sparse, id, order;
 } ProjectionLayer;
-enum { MAX_LAYERS = 8 + MAX_PREVIEWS };
 static ProjectionLayer descriptors[MAX_LAYERS + 1]; // Last row is the displayed camera, outside the source stack.
 static Camera source_cameras[MAX_LAYERS + 1], destination;
 static int source_count, origin_index;
@@ -100,15 +99,13 @@ int view_cache_layers(void) {
   if (!raster.pixels) return 0;
   SampleImage origin = {raster.camera, 1, raster.samples, raster.pixels};
   SampleImage *layers[MAX_LAYERS];
-  int count = raster.source_layers(raster.camera, layers, &origin);
-  for (int i = 0; i < count; i++) {
+  source_count = raster.source_layers(layers, origin);
+  for (int i = 0; i < source_count; i++) {
     SampleImage *layer = layers[i];
-    if (!layer->colors) continue;
-
-    if (layer == &origin) origin_index = source_count;
-    else if (!layer->texture_id) layer->texture_id = ++texture_id;
-    source_cameras[source_count] = layer->camera;
-    descriptors[source_count++] = describe(*layer);
+    if (layer == &origin) origin_index = i;
+    else if (!layer.texture_id) layer.texture_id = ++texture_id;
+    source_cameras[i] = layer.camera;
+    descriptors[i] = describe(*layer);
   }
   source_cameras[source_count] = raster.camera;
   descriptors[source_count] = describe(origin);
@@ -118,37 +115,26 @@ int view_cache_layers(void) {
 int view_project_layers(void) {
   Camera view = nav.camera(raster.camera.width, raster.camera.height);
   destination = view;
-  int order[MAX_LAYERS];
-  double spacing[MAX_LAYERS];
-  int first = -1;
+  LayerPlan plan = {0};
   for (int i = 0; i <= source_count; i++) {
-    Camera src = source_cameras[i];
     ProjectionLayer *layer = descriptors + i;
-    // Compute the source sample at destination pixel zero first, as in the
-    // software projector. Subtract deep world coordinates before converting to GPU floats.
-    double ratio = view.scale / src.scale;
-    double dx = fma(view.left, ratio, -src.left) + view.offset_x*ratio - src.offset_x;
-    double dy = fma(view.top, ratio, -src.top) + view.offset_y*ratio - src.offset_y;
-    layer->x = .5 - (dx + .5*layer->step)/ratio;
-    layer->y = .5 - (dy + .5*layer->step)/ratio;
-    layer->scale = layer->step/ratio;
-    layer->left = fmax(0, ceil((-.5 - dx)/ratio));
-    layer->top = fmax(0, ceil((-.5 - dy)/ratio));
-    layer->right = fmin(view.width, ceil((src.width - .5 - dx)/ratio));
-    layer->bottom = fmin(view.height, ceil((src.height - .5 - dy)/ratio));
-    if (i == source_count) break;
-    spacing[i] = src.sample_spacing(view, (int)layer->step);
-    int j = i;
-    while (j && spacing[order[j-1]] < spacing[i]) { order[j] = order[j-1]; j--; }
-    order[j] = i;
+    Placement place = view.place(source_cameras[i], (int)layer.step, layer.sparse);
+    if (!place.ratio && i == source_count) return 0;
+    if (place.ratio) place.texture_transform((int)layer.step, layer.x, layer.y, layer.scale);
+    layer.left = place.bounds.x;
+    layer.top = place.bounds.y;
+    layer.right = place.bounds.right;
+    layer.bottom = place.bounds.bottom;
+    if (i < source_count) plan.add(i, place);
   }
-  for (int i = 0; i < source_count; i++) {
-    descriptors[i].order = order[i];
-    ProjectionLayer *layer = descriptors + order[i];
-    if (!layer->sparse && layer->left == 0 && layer->top == 0 &&
-        layer->right == view.width && layer->bottom == view.height) first = i;
+  plan.select((Bounds){0, 0, view.width, view.height});
+  if (!plan.covered) return 0; // The software renderer can supply a new backdrop.
+  int visible = 0;
+  for (int i = 0; i < plan.count; i++) {
+    int slot = plan.order[i];
+    if (!plan.hidden[slot]) descriptors[visible++].order = slot;
   }
-  return first;
+  return visible;
 }
 
 // During wheel input, sample the next three-viewport margin.

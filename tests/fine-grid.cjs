@@ -64,7 +64,8 @@ async function installMeter(page) {
         const origin=d.subarray(14*slot);
         const [x,y,scale]=origin.subarray(3,6);
         if (x>640 || y>384 || x+w*scale<896 || y+h*scale<640) throw Error('crop outside fine grid');
-        const front=d[14*(count-1)+13];
+        const visible = core._view_project_layers();
+        const front=d[14*(visible-1)+13];
         if (front!==slot) throw Error('Another source has priority over the test grid');
         frames.push({x,y,scale});
         rawCrops.push(sampleCrop(rawContext.canvas,x,y,scale));

@@ -35,10 +35,9 @@ static cui_color _mix_color(cui_color a, cui_color b, double weight) {
   };
 }
 
-void colorize_indexed(cui_color *pixels, const float *escapes, size_t count,
-                     const cui_color *map, const float *positions, int map_size, float phase,
-                     double cycles_per_octave, uint16_t *keys, IndexedPalette *indexed) {
-  double repeats = cycles_per_octave / PALETTE_CYCLES_PER_OCTAVE;
+void ColorRamp.colorize(const ColorRamp &ramp, cui_color *pixels, const float *escapes,
+                       size_t count, const MapSettings &settings, uint16_t *keys) {
+  float phase = ((360 - settings.rotation) % 360) / 360.f;
   for (size_t i = 0; i < count; i++) {
     float escape = escapes[i];
     if (escape < 0) {
@@ -52,31 +51,24 @@ void colorize_indexed(cui_color *pixels, const float *escapes, size_t count,
       double taper = fmin(1.0, (0.42 - tone) / (0.42 - 0.14));
       tone = fmax(0.0, tone - 0.14 * taper * taper);
     }
-    double index = tone * repeats + phase;
+    double index = tone * settings.cycles + phase;
     double cycle = index - floor(index);
-    double sample = cycle * map_size;
-    int lo = (int)sample;
-    int hi = lo + 1;
-    double weight = sample - lo;
-    if (positions) {
-      lo = 0;
-      hi = map_size;
-      while (hi - lo > 1) {
-        int mid = (lo + hi) / 2;
-        if (cycle < positions[mid]) hi = mid;
-        else lo = mid;
-      }
-      double end = hi == map_size ? 1 : positions[hi];
-      weight = (cycle - positions[lo]) / (end - positions[lo]);
+    int lo = 0, hi = ramp.count;
+    while (hi - lo > 1) {
+      int mid = (lo + hi) / 2;
+      if (cycle < ramp.positions[mid]) hi = mid;
+      else lo = mid;
     }
-    cui_color a = map[lo];
-    cui_color c = _mix_color(a, map[hi == map_size ? 0 : hi], weight);
+    double end = hi == ramp.count ? 1 : ramp.positions[hi];
+    double weight = (cycle - ramp.positions[lo]) / (end - ramp.positions[lo]);
+    cui_color a = ramp.colors[lo];
+    cui_color c = _mix_color(a, ramp.colors[hi == ramp.count ? 0 : hi], weight);
     pixels[i] = c;
     if (keys) {
       int distance = abs(c.r - a.r) + abs(c.g - a.g) + abs(c.b - a.b);
       int key = FIRST_COLOR + lo * SEGMENT_COLORS + distance;
       keys[i] = key;
-      indexed->base[key] = c;
+      ramp.indexed.base[key] = c;
     }
   }
 }

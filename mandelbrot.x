@@ -35,19 +35,19 @@ static void mandelbrot_row_orbits(float *samples, int width, double real, double
       while (!live[k] && next < width) {
         int p = next++;
         MandelbrotOrbit *orbit = orbits ? orbits + (size_t)(columns ? columns[p] - column_origin : p) * orbit_stride : NULL;
-        if (orbit && orbit->at < 0) {
-          samples[p] = orbit->at == -1 ? -1 : (float)orbit->x;
+        if (orbit && orbit.at < 0) {
+          samples[p] = orbit.at == -1 ? -1 : (float)orbit.x;
           continue;
         }
         double point = real + (x_offset + (columns ? columns[p] - column_origin : p)) * scale;
-        if (orbit && orbit->at > 0 && orbit->at <= limit) {
-          unsigned at = (unsigned)orbit->at;
+        if (orbit && orbit.at > 0 && orbit.at <= limit) {
+          unsigned at = (unsigned)orbit.at;
           if (at == limit) {
             samples[p] = -1;
             continue;
           }
-          c[k] = point; x[k] = orbit->x; y[k] = orbit->y;
-          earlier_x[k] = orbit->earlier_x; earlier_y[k] = orbit->earlier_y;
+          c[k] = point; x[k] = orbit.x; y[k] = orbit.y;
+          earlier_x[k] = orbit.earlier_x; earlier_y[k] = orbit.earlier_y;
           iteration[k] = (int)at; remember_at[k] = 1u << (32 - __builtin_clz(at));
           pixel[k] = p; live[k] = true;
           continue;
@@ -58,7 +58,7 @@ static void mandelbrot_row_orbits(float *samples, int width, double real, double
         if (q * (q + offset) < 0.25 * imaginary_squared - 1e-14 ||
             bulb * bulb + imaginary_squared < 0.0625 - 1e-14) {
           samples[p] = -1;
-          if (keep) orbit->at = -1;
+          if (keep) orbit.at = -1;
           continue;
         }
         c[k] = point; x[k] = 0; y[k] = 0; earlier_x[k] = 0; earlier_y[k] = 0;
@@ -105,7 +105,7 @@ static void mandelbrot_row_orbits(float *samples, int width, double real, double
       iteration[k] += BURST;
       if (x[k] == earlier_x[k] && y[k] == earlier_y[k]) {
         samples[p] = -1;
-        if (orbit) orbit->at = iteration[k] <= limit ? -1 : 0;
+        if (orbit) orbit.at = iteration[k] <= limit ? -1 : 0;
         live[k] = false;
         continue;
       }

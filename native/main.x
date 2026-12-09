@@ -155,21 +155,21 @@ static void _pinch_at(void *user, double x, double y, double factor) {
 
 static bool _viewer_input(Ui ui, const cui_input_event *ev, void *user) {
   Explorer *e = user;
-  switch (ev->kind) {
+  switch (ev.kind) {
   case CUI_INPUT_MOUSE_MOVE: {
     e.keyboard_controls = false;
     if (e.dragging) {
       Camera c = e.nav.camera(e.raster.camera.width, e.raster.camera.height);
       e.nav.move(c, e.pointer.x * e.density, e.pointer.y * e.density,
-                 ev->position.x * e.density, ev->position.y * e.density, 1);
+                 ev.position.x * e.density, ev.position.y * e.density, 1);
     }
-    e.pointer = ev->position;
+    e.pointer = ev.position;
     e.inside = true;
     break;
   }
   case CUI_INPUT_MOUSE_BUTTON:
-    if (ev->button != CUI_MOUSE_LEFT) break;
-    if (!ev->down) {
+    if (ev.button != CUI_MOUSE_LEFT) break;
+    if (!ev.down) {
       e.dragging = false;
       break;
     }
@@ -187,18 +187,18 @@ static bool _viewer_input(Ui ui, const cui_input_event *ev, void *user) {
   case CUI_INPUT_SCROLL:
     if (e.inside && e.raster.camera.width && !_over_controls(*e)) {
       e.nav.scroll(e.raster.camera.width, e.raster.camera.height, e.pointer.x * e.density,
-                   e.pointer.y * e.density, fmax(-4, fmin(4, ev->delta.y * .25)));
+                   e.pointer.y * e.density, fmax(-4, fmin(4, ev.delta.y * .25)));
       return true;
     }
     break;
   case CUI_INPUT_KEY:
-    if (ev->down && ev->key == CUI_KEY_TAB) e.keyboard_controls = true;
+    if (ev.down && ev.key == CUI_KEY_TAB) e.keyboard_controls = true;
     break;
   case CUI_INPUT_MOUSE_LEAVE:
     e.inside = false;
     break;
   case CUI_INPUT_FOCUS:
-    if (!ev->focused) e.dragging = false;
+    if (!ev.focused) e.dragging = false;
     break;
   default:
     break;

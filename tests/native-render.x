@@ -227,6 +227,39 @@ static void _check_early_margin(const MapSettings &s, const ColorRamp &ramp) {
   _require(r.set_view(c, s, ramp) && r.covered, "reversal lost the sampled margin");
 }
 
+// A sparse pass must leave its underlay in the draw list. Equal-pitch
+// grids retain publication order, and offscreen grids never claim a slot.
+static void _check_layer_plan(void) {
+  Camera view = {.left = 0x1p52, .top = -0x1p52, .scale = 0x1p-50, .width = 32, .height = 24};
+  Camera part = view;
+  part.left += 4;
+  part.top += 3;
+  part.width = 8;
+  part.height = 6;
+  Placement placed = view.place(part, 1, false);
+  _require(placed.aligned && placed.x0 == -4 && placed.y0 == -3, "lost aligned source offset");
+  _require(placed.bounds.x == 4 && placed.bounds.right == 12 && placed.bounds.y == 3 &&
+           placed.bounds.bottom == 9, "wrong deep layer bounds");
+  double x, y, scale;
+  placed.texture_transform(1, x, y, scale);
+  _require(x == 4 && y == 3 && scale == 1, "texture and software placement disagree");
+
+  Camera offscreen = part;
+  offscreen.left += 64;
+  LayerPlan plan = {0};
+  plan.add(0, view.place(view, 4, false));
+  plan.add(1, view.place(part, 1, false));
+  plan.add(2, view.place(view, 2, true));
+  plan.add(3, placed);
+  plan.add(4, view.place(offscreen, 1, false));
+  plan.select((Bounds){0, 0, 32, 24});
+  _require(plan.covered && plan.count == 4, "wrong visible extent");
+  _require(plan.order[0] == 0 && plan.order[1] == 2 && plan.order[2] == 1 &&
+           plan.order[3] == 3, "wrong layer priority");
+  _require(!plan.hidden[0] && !plan.hidden[2] && plan.hidden[1] && !plan.hidden[3],
+           "sparse grid hid its underlay or older duplicate survived");
+}
+
 static void _check_coarse_interpolation(void) {
   Camera c = {.width = 24, .height = 8, .scale = 1};
   cui_color colors[] = {CUI_RGB(0), CUI_RGB(0xffffff), CUI_RGB(0)};
@@ -510,6 +543,7 @@ int main(int argc, char **argv) {
   _check_minification();
   _check_outward_detail(s, ramp);
   _check_magnification();
+  _check_layer_plan();
   _check_coarse_interpolation();
   _check_early_margin(s, ramp);
   _check_reduced_history(s, ramp);

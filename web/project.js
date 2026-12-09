@@ -195,8 +195,8 @@ export function createProjector(core) {
   function draw(ctx, fade, newPass = false) {
     cache();
     if (!images.length || gl.isContextLost()) return false;
-    const first = core._view_project_layers();
-    if (first < 0) return false;
+    const visible = core._view_project_layers();
+    if (!visible) return false;
     const data = descriptors(images.length+1), {width, height} = ctx.canvas;
     if (width > maxSize || height > maxSize) return false;
     if (!scratchHeight || surface.width !== width || surface.height !== height) {
@@ -220,24 +220,10 @@ export function createProjector(core) {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, ctx.canvas);
     }
     gl.enable(gl.SCISSOR_TEST);
-    for (let i = first; i < images.length; i++) {
+    for (let i = 0; i < visible; i++) {
       const slot = data[14*i+13], im = images[slot];
       const [, w, h, x, y, size] = data.subarray(14*slot);
       const [left, top, right, bottom] = data.subarray(14*slot+7);
-      if (right <= left || bottom <= top) continue;
-      // Lower-resolution images can share the exact same world rectangle.
-      // Only the frontmost dense layer contributes in that overlap.
-      let hidden = false;
-      for (let j = i+1; j < images.length; j++) {
-        const other = data[14*j+13];
-        if (images[other].sparse) continue;
-        const q = 14*other+7;
-        if (data[q] <= left && data[q+1] <= top && data[q+2] >= right && data[q+3] >= bottom) {
-          hidden = true;
-          break;
-        }
-      }
-      if (hidden) continue;
       const level = im.step === 1 ? Math.max(0, Math.floor(Math.log2(1/size))) : 0, factor = 2**level;
       // Very wide box integrals and odd mip chains use the software projector.
       if (w % factor || h % factor || (im.step !== 1 && 1/size > 8)) return false;
@@ -265,7 +251,7 @@ export function createProjector(core) {
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         if (!across && im.sparse) gl.disable(gl.BLEND);
       }
-      if (!im.sparse && i === first && im.step === 1 && size === 1 && x === 0 && y === 0) exact = true;
+      if (!im.sparse && i === 0 && im.step === 1 && size === 1 && x === 0 && y === 0) exact = true;
     }
     // Retain the unblended frame. Feeding the displayed fade back through this
     // pass would resample every earlier blur and viewport edge on a reversal.

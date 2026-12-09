@@ -7,21 +7,21 @@ typedef struct NativeWorkers { NativeSlot slots[6]; int active; } NativeWorkers;
 
 static void _compute(void *input) {
   RenderBatch *batch = input;
-  RenderBatch.run(*batch);
+  (*batch).run();
 }
 
 void NativeWorkers.poll(NativeWorkers &workers, Raster &r) {
   for (int i = 0; i < 6; i++) {
     NativeSlot *slot = &workers.slots[i];
-    if (slot->group) {
-      if (!mset_wait(slot->group, 0)) continue;
-      mset_join(slot->group);
-      slot->group = NULL;
+    if (slot.group) {
+      if (!mset_wait(slot.group, 0)) continue;
+      mset_join(slot.group);
+      slot.group = NULL;
       workers.active--;
-      r.receive(slot->batch);
+      r.receive(slot.batch);
     }
-    if (r.take(slot->batch)) {
-      slot->group = mset_submit(_compute, &slot->batch);
+    if (r.take(slot.batch)) {
+      slot.group = mset_submit(_compute, &slot.batch);
       workers.active++;
     }
   }
