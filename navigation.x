@@ -48,7 +48,8 @@ void Navigation.fly(Navigation &e, double now) {
   e.wheel.zoom = 0;
   e.flight_id++;
   e.segment = -1;
-  e.progress_time = e.prepare_started = e.prepare_cost = 0;
+  e.progress_time = e.prepare_cost = 0;
+  e.prepare_started = -1;
   e.flight_to = outward ? 1 : e.deep_zoom;
   e.flight_from = e.zoom;
   e.flight_started = now;
@@ -83,36 +84,55 @@ bool Navigation.frame(Navigation &e, Raster &r, int w, int h, double now,
     FlightFrames.close(*f);
     f->id = e.flight_id;
   }
-  double octaves = log2(e.flight_to / e.flight_from);
-  int segments = (int)ceil(fabs(octaves));
-  // At the fastest point of the ease, one octave takes duration / (1.5 * segments).
-  double duration = fmax(fmax(.25, fabs(octaves) * .18), e.prepare_cost * segments * 1.8);
-  double t = fmin(1, e.progress_time + fmax(0, now - e.flight_started) / duration);
+  bool home = e.flight_to == 1;
+  double octaves = fabs(log2(e.flight_to / e.flight_from));
+  int segments = (int)ceil(octaves);
+  double elapsed = fmax(0, now - e.flight_started);
+  const double seconds_per_octave = .18;
+  double duration = fmax(fmax(.25, octaves * seconds_per_octave), e.prepare_cost * segments * (home ? 2.4 : 1.8));
+  double t = fmin(1, e.progress_time + elapsed / duration);
   e.flight_started = now;
-  double progress = t * t * (3 - 2 * t);
-  int wanted = (int)fmin(segments - 1, floor(progress * segments));
+  double progress = home ? t * (2 - t) : t * t * (3 - 2 * t);
   if (e.segment < segments - 1) {
     int next = e.segment + 1;
-    double wide = (next + (octaves > 0 ? 0 : 1)) / (double)segments;
-    if (!f->next.samples) e.prepare_started = now;
-    if (!FlightFrames.prepare(*f, _along(e, w, h, wide))) return false;
-    if (e.prepare_started && FlightFrames.ready(*f)) {
-      e.prepare_cost = fmax(now - e.prepare_started, e.prepare_cost * .8);
-      e.prepare_started = 0;
+    if (!f->next.samples) {
+      e.prepare_started = now;
+      double wide = (next + (home ? 1 : 0)) / (double)segments;
+      int step = home && (next == 0 || e.prepare_cost > seconds_per_octave) ? 4 : 2;
+      if (!FlightFrames.prepare(*f, _along(e, w, h, wide), step)) return false;
     }
-    if (wanted > e.segment) {
-      // Keep showing the last good view if the next interval is expensive.
-      if (!FlightFrames.ready(*f)) return true;
-      f->current.close();
-      f->current = f->next;
-      f->next = (SampleImage){0};
-      f->current.recolor(s, ramp);
-      e.segment = next;
-      progress = fmin(progress, (next + 1.) / segments);
+    bool ready = FlightFrames.ready(*f);
+    if (e.prepare_started >= 0 && ready) {
+      e.prepare_cost = fmax(now - e.prepare_started, e.prepare_cost * .8);
+      e.prepare_started = -1;
+    }
+    if (home && next > 0 && !ready) {
+      // Approach the edge of the prepared octave gradually if sampling is late.
+      double previous = e.progress_time * (2 - e.progress_time);
+      double room = fmax(0, next / (double)segments - previous);
+      progress = fmin(progress, previous + room * -expm1(-2 * elapsed / seconds_per_octave));
+    }
+    if (progress * segments >= next) {
+      if (ready) {
+        f->current.close();
+        f->current = f->next;
+        f->next = (SampleImage){0};
+        f->current.recolor(s, ramp);
+        e.segment = next;
+        progress = fmin(progress, (next + 1.) / segments);
+      } else if (home && next == 0) {
+        // Start from retained detail. Approach half an octave while the workers
+        // sample the first wider view, without exposing a large coarse margin.
+        double lead = -.5 * expm1(-4 * (now - e.prepare_started)) / segments;
+        progress = fmin(progress, lead);
+      } else return true;
     }
   }
-  e.progress_time = t;
+  // Recover the outward clock from the distance actually shown. Waiting for
+  // detail must not accumulate time and jump the camera when a preview arrives.
+  e.progress_time = home ? progress / (1 + sqrt(1 - progress)) : t;
   Camera view = _along(e, w, h, progress);
+  if (home && e.segment < 0 && !r.backdrop.cover(view, s, ramp)) return false;
   e.zoom = home_scale(w, h) / view.scale;
   e.real = (view.left + w * .5) * view.scale;
   e.imaginary = -(view.top + h * .5) * view.scale;

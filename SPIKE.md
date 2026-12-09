@@ -40,7 +40,7 @@ Native scheduling made a material difference. Polling for results only once per 
 
 The initial spike repeatedly magnified its last display using nearest-neighbor sampling. It also painted solid blocks as coarse worker batches arrived. A wheel gesture now projects a sampled grid directly at each new camera and interpolates between neighboring colors. A completed coarse pass can fill missing regions while finer samples already on screen retain their detail. Wheel events at the same pointer share an anchor, so equal forward and reverse steps restore the same grid.
 
-During Home flights the workers prepare the wider view for each octave while the previous view is on screen. Both hosts use the same two-pixel sample spacing and full iteration limit. The camera uses measured preparation time to pace the flight and waits if an upcoming image is late. A user gesture can interrupt the flight and reuse its prepared detail. The browser and native hosts still use their existing worker pools.
+During Home flights the workers prepare the wider view for each octave while the previous view is on screen. Both hosts use the full iteration limit. Fly Home starts on retained samples and eases out in log zoom. While the first wider preview is pending, the camera can move up to half of the first octave interval. Workers sample the first outward preview every four pixels, then use two or four pixels according to preparation time. Later octaves wait for coverage. The flight back to the saved view uses two-pixel previews and its original ease-in/ease-out curve. A user gesture can interrupt the flight and reuse its prepared detail. The browser and native hosts still use their existing worker pools.
 
 In headless Chrome on this Mac, the starting camera was centred at (−0.5422583224920906, 0.5959923494262303) at 30,315×. Each captured 480×320 frame was compared with a fresh, fully sampled render at its own snapped camera and palette. The figures are mean absolute RGB channel differences on a 0–255 scale. Smaller values indicate closer agreement.
 
@@ -557,6 +557,17 @@ Run `node tests/bitmap-presentation.cjs SHARED_URL` to compare the bitmap path w
 ```sh
 MSET_GPU_TRACE=reversal.json.gz node tests/reversal-fidelity.cjs --interrupt --timing --cycles=8 "$VIEWER_URL"
 ```
+
+### Fly Home startup
+
+From the settled 349.9-million× scene at 1536×1024, we measured elapsed time from activating Home to a change in the central 64×64 pixels. The runs used the same camera and palette on each host. Chrome sampled the visible canvas once per animation frame. The native probe sampled the displayed RGBA buffer after the real offscreen draw loop.
+
+| Host | First pixel change before | First pixel change after | First half-octave after | Reached 1× after |
+| --- | ---: | ---: | ---: | ---: |
+| Chrome | 2,871 ms | 16 ms | 850 ms | 19.0 s |
+| Native offscreen | 3,311 ms | 62 ms | 1,438 ms | 24.6 s |
+
+These are individual runs. The native and browser regressions also withhold worker replies, so a fast first preview cannot conceal a stalled launch. The native regression checks full pixel coverage during that initial motion.
 
 ## Remaining differences
 

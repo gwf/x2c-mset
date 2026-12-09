@@ -240,16 +240,15 @@ void FlightFrames.close(FlightFrames &f) {
   f = (FlightFrames){.generation = f.generation + 1};
 }
 
-bool FlightFrames.prepare(FlightFrames &f, Camera wide) {
-  enum { STEP = 2 };
+bool FlightFrames.prepare(FlightFrames &f, Camera wide, int step) {
   // Leave a cell around the crop for interpolation and camera-grid rounding.
-  wide.left -= STEP; wide.top -= STEP;
-  wide.width += 2 * STEP; wide.height += 2 * STEP;
-  if (f.next.camera.same_view(wide)) return true;
+  wide.left -= step; wide.top -= step;
+  wide.width += 2 * step; wide.height += 2 * step;
+  if (f.next.step == step && f.next.camera.same_view(wide)) return true;
   f.next.close();
   f.next.camera = wide;
-  f.next.step = STEP;
-  size_t n = (size_t)((wide.width + STEP - 1) / STEP) * ((wide.height + STEP - 1) / STEP);
+  f.next.step = step;
+  size_t n = (size_t)((wide.width + step - 1) / step) * ((wide.height + step - 1) / step);
   f.next.samples = malloc(n * sizeof(float));
   f.next.colors = malloc(n * sizeof(cui_color));
   f.scheduled = f.received = 0;

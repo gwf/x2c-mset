@@ -391,9 +391,22 @@ static void _check_transitions(const MapSettings &s, const ColorRamp &ramp) {
   nav.fly(10);
   _require(nav.frame(r, w, h, 10, s, ramp), "could not prepare flight");
   double start_zoom = nav.zoom;
-  _require(nav.frame(r, w, h, 11, s, ramp) && nav.zoom == start_zoom, "flight moved before preview");
+  _require(nav.frame(r, w, h, 10 + 1./60, s, ramp) && nav.zoom < start_zoom && nav.zoom > 1,
+           "Fly Home did not move on the first tick with its preview withheld");
   RenderBatch stale;
   _require(r.take(stale), "flight did not schedule preview");
+  // Withhold every flight job. The first frames must keep moving, decelerate,
+  // and cover every pixel while the wider preview is unavailable.
+  double prior_speed = DBL_MAX;
+  for (int tick = 2; tick <= 24; tick++) {
+    double previous = nav.zoom;
+    memset(r.display, 0, bytes);
+    _require(nav.frame(r, w, h, 10 + tick / 60., s, ramp), "could not project home flight");
+    double speed = log2(previous / nav.zoom);
+    _require(speed > 0 && speed <= prior_speed + 1e-10, "Fly Home stalled or accelerated");
+    prior_speed = speed;
+    for (int i = 0; i < w*h; i++) _require(r.display[i].a == 255, "home flight exposed a gap");
+  }
   nav.seek(-.73, .14, 12);
   _require(nav.frame(r, w, h, 12, s, ramp), "could not interrupt flight");
   nav.fly(13);
