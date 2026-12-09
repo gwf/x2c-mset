@@ -177,8 +177,8 @@ function resize() {
   if (canvas.width === w && canvas.height === h && core._view_pixels()) return;
   canvas.width = w; canvas.height = h;
   if (bitmap) { software.canvas.width = w; software.canvas.height = h; }
-  // Switching between the guide and its full-page view resizes this canvas.
-  update(Boolean(window.frameElement?.hasAttribute('data-preserve-view')));
+  // Fit the raster to the new pixel grid without changing the shared camera coordinates.
+  update(true);
 }
 
 const at = event => {

@@ -10,25 +10,34 @@ static IndexedPalette indexed;
 static RenderBatch batch;
 static unsigned texture_id;
 
+// An incoming link can place the center between pixels on this display.
+// Keep that point for sharing while native and Wasm both navigate the snapped grid.
+typedef struct ViewPoint {
+  double real, imaginary, zoom;
+} ViewPoint;
+static ViewPoint shared_center, grid_center;
+
+static ViewPoint current_center(void) {
+  if (grid_center.zoom && nav.zoom == grid_center.zoom &&
+      nav.real == grid_center.real && nav.imaginary == grid_center.imaginary)
+    return shared_center;
+  return (ViewPoint){nav.real, nav.imaginary, nav.zoom};
+}
+
 void view_seek(double real, double imaginary, double zoom) {
   if (!nav.zoom) nav = home_navigation();
+  grid_center.zoom = 0;
   nav.seek(real, imaginary, zoom);
 }
-int view_frame(int w, int h, bool preserve_center) {
+int view_frame(int w, int h, bool resizing) {
   if (!nav.zoom) nav = home_navigation();
-  if (preserve_center) {
-    // A resize needs a new pixel grid. Keep the shared coordinates so changing
-    // the viewport and changing it back cannot accumulate rounding error.
-    Navigation layout = nav;
-    Camera camera = layout.camera(w, h);
-    if (nav.zoom > nav.deep_zoom) {
-      nav.deep_real = nav.real;
-      nav.deep_imaginary = nav.imaginary;
-      nav.deep_zoom = nav.zoom;
-    }
-    return raster.set_view(camera, settings, ramp);
+  if (resizing) {
+    shared_center = current_center();
+    nav.seek(shared_center.real, shared_center.imaginary, shared_center.zoom);
   }
-  return nav.frame(raster, w, h, settings, ramp);
+  Camera camera = nav.camera(w, h);
+  if (resizing) grid_center = (ViewPoint){nav.real, nav.imaginary, nav.zoom};
+  return raster.set_view(camera, settings, ramp);
 }
 void view_begin_move(void) { pointer_origin = nav.camera(raster.camera.width, raster.camera.height); }
 void view_move(double x, double y, double to_x, double to_y, double factor) {
@@ -38,9 +47,9 @@ void view_scroll(double x, double y, double octaves) {
   nav.scroll(raster.camera.width, raster.camera.height, x, y, octaves);
 }
 void view_depth(double value) { nav.depth(value, nav.max_zoom(raster.camera.width, raster.camera.height)); }
-double view_zoom(void) => nav.zoom;
-double view_real(void) => nav.zoom == 1 ? -.5 : nav.real;
-double view_imaginary(void) => nav.zoom == 1 ? 0 : nav.imaginary;
+double view_zoom(void) => current_center().zoom;
+double view_real(void) => nav.zoom == 1 ? -.5 : current_center().real;
+double view_imaginary(void) => nav.zoom == 1 ? 0 : current_center().imaginary;
 double view_slider(void) => log(nav.zoom) / log(nav.max_zoom(raster.camera.width, raster.camera.height));
 
 cui_color *view_colors(void) => ramp.colors;

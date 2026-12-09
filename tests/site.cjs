@@ -151,6 +151,18 @@ async function run() {
     await fresh.mouse.move(viewport.width/2,viewport.height/2);
     await fresh.mouse.wheel(0,-120);
     await child.waitForFunction(old => location.hash !== old,state);
+    // A native window can share a center between pixels on the embed's display.
+    const nativeView = [-0.70725305960611051, 0.06968010439469069, 1.681792830507429];
+    const nativePalette = '1740915533,0,3,3,67,144,118';
+    const nativeURL = new URL('still.html', root);
+    nativeURL.hash = 'view='+nativeView.join(',')+'&palette='+nativePalette;
+    embed = '<iframe title="mset" width="640" height="427" src="'+nativeURL.href.replaceAll('&','&amp;')+'"></iframe>';
+    await fresh.reload();
+    const nativeEmbed = await (await fresh.locator('iframe').elementHandle()).contentFrame();
+    await settled(nativeEmbed);
+    const restored = new URLSearchParams(new URL(nativeEmbed.url()).hash.slice(1));
+    assert.deepEqual(restored.get('view').split(',').map(Number), nativeView);
+    assert.equal(restored.get('palette'), nativePalette);
     await fresh.close();
 
     await landing.locator('#open-view').click();
