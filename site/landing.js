@@ -41,8 +41,10 @@ frame.src = viewerURL(fragment);
 window.addEventListener('hashchange', event => {
   const hash = new URL(event.newURL).hash;
   if (hash.startsWith('#view=') && hash !== currentView()) {
-    fragment = hash;
-    frame.contentWindow.location.replace(viewerURL(hash));
+    // A different shared link in this tab starts a new viewer session.
+    // Replacing iframe.src with another fragment can leave its old workers running.
+    history.replaceState(null, '', event.newURL);
+    location.reload();
   }
 });
 window.addEventListener('message', event => {

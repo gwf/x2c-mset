@@ -113,8 +113,11 @@ async function run() {
     // without replacing the shared coordinates when the guide reappears.
     await fresh.setViewportSize({width:390,height:844});
     await fresh.goto(link);
+    await fresh.waitForFunction(hash => {
+      const child = document.getElementById('viewer')?.contentWindow;
+      return child?.location.hash === hash && child.performance.getEntriesByName('shared-done').length;
+    },state);
     const phone = await (await fresh.locator('#viewer').elementHandle()).contentFrame();
-    await phone.waitForFunction(hash => location.hash === hash,state);
     await settled(phone);
     assert.equal(await phone.evaluate(() => innerWidth),390);
     assert.equal(await phone.evaluate(() => innerHeight),844);
