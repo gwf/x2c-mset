@@ -15,7 +15,9 @@ const center = exterior ? [-1.6,.8,32] : [-.6445365216307005,.4238504960836727,3
 const palette = '1740915533,0,3,3,67,144,118';
 
 async function replay(browser, address) {
-  const url = new URL(address), shared = url.pathname.endsWith('shared.html');
+  const url = new URL(address);
+  const html = await fetch(url);
+  const shared = (await html.text()).includes('src="./shared.js');
   assert.ok(!shared || !(omit || hold), 'The ablation switches apply to the original viewer');
   url.searchParams.set('test','');
   url.searchParams.set('page','');
@@ -63,7 +65,7 @@ async function replay(browser, address) {
           return [Math.round(core._view_real()/s-canvas.width/2),Math.round(-core._view_imaginary()/s-canvas.height/2),s];
         }; window.drawnCamera = readCamera(); window.markCamera?.(core._view_zoom());`;
         body = afterSoftwarePaint(body, mark);
-        if (url.searchParams.has('layers')) replace('cachedDraws++;', 'cachedDraws++;'+mark);
+        if (!url.searchParams.has('software')) replace('cachedDraws++;', 'cachedDraws++;'+mark);
         // The shared raster reports the next pitch. A transition to four means
         // that the eight-pixel grid has just been published.
         if (interrupt) replace('core._view_accept();',

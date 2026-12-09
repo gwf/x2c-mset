@@ -49,10 +49,11 @@ void Navigation.depth(Navigation &e, double fraction, double max_zoom) {
 
 void Navigation.move(Navigation &e, const Camera &c, double from_x, double from_y,
                      double to_x, double to_y, double factor) {
-  double zoom = fmin(DBL_MAX, fmax(1, e.zoom * factor));
-  double scale = home_scale(c.width, c.height) / zoom;
-  e.seek(e.real + (from_x - c.width * .5) * c.scale - (to_x - c.width * .5) * scale,
-         e.imaginary - (from_y - c.height * .5) * c.scale + (to_y - c.height * .5) * scale, zoom);
+  double home = home_scale(c.width, c.height);
+  double scale = fmax(home / DBL_MAX, fmin(home, c.scale / factor));
+  double anchor_x = (c.left + from_x) * c.scale, anchor_y = -(c.top + from_y) * c.scale;
+  e.seek(anchor_x + (c.width * .5 - to_x) * scale, anchor_y - (c.height * .5 - to_y) * scale,
+         fmin(DBL_MAX, home / scale));
 }
 
 // Resolve all wheel steps at one pointer position against the same camera.

@@ -104,6 +104,15 @@ export function createProjector(core) {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
   }
   const horizontal = program(filter('x')), vertical = program(filter('y')), show = program(present);
+  // The settled grid stores a 16-bit palette key per pixel. Keeping it on
+  // the GPU lets both dials replace a small RGBA table and draw immediately.
+  const lookup = program(`void main() {
+    ivec2 p = ivec2(gl_FragCoord.x, dims.y - gl_FragCoord.y);
+    ivec2 key = ivec2(round(texelFetch(src, p, 0).rg * 255.));
+    color = texelFetch(phases, key, 0);
+  }`);
+  const keys = texture(gl.NEAREST), table = texture(gl.NEAREST);
+  let keyRevision = -1;
   const framebuffer = gl.createFramebuffer(), grid = texture(gl.NEAREST), scratch = texture();
   const frames = [texture(), texture()], images = [];
   const publishedFrame = texture();
@@ -118,7 +127,7 @@ export function createProjector(core) {
   function reset() {
     for (const image of images) gl.deleteTexture(image.texture);
     images.length = 0;
-    revision = -1;
+    keyRevision = revision = -1;
     last = null;
     transition = null;
   }
@@ -148,6 +157,41 @@ export function createProjector(core) {
     revision = core._view_publication();
   }
 
+  function cacheKeys(ctx) {
+    const ptr = Number(core._view_color_keys());
+    const {width, height} = ctx.canvas;
+    if (!ptr || width > maxSize || height > maxSize || gl.isContextLost()) return false;
+    if (keyRevision !== core._view_publication()) {
+      bind(0, keys);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 2);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, width, height, 0, gl.RG, gl.UNSIGNED_BYTE,
+        core.HEAPU8.subarray(ptr, ptr + 2*width*height));
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+      if (gl.getError() !== gl.NO_ERROR) return false;
+      keyRevision = core._view_publication();
+    }
+    return true;
+  }
+  function adjust(ctx) {
+    if (!cacheKeys(ctx)) return false;
+    const {width, height} = ctx.canvas;
+    if (surface.width !== width || surface.height !== height) {
+      surface.width = width; surface.height = height; scratchHeight = 0;
+    }
+    const ptr = Number(core._view_color_table()), rows = core._view_table_rows();
+    bind(1, table);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE,
+      core.HEAPU8.subarray(ptr, ptr + rows*1024));
+    target(null);
+    gl.viewport(0, 0, width, height);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.useProgram(lookup.id);
+    bind(0, keys);
+    gl.uniform2f(lookup.u.dims, width, height);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    transfer(ctx);
+    return true;
+  }
   function draw(ctx, fade, newPass = false) {
     cache();
     if (!images.length || gl.isContextLost()) return false;
@@ -255,8 +299,11 @@ export function createProjector(core) {
     gl.uniform3f(show.u.oldView, t.x, t.y, t.ratio);
     gl.uniform1f(show.u.opacity, opacity/256);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    transfer(ctx);
+  }
+  function transfer(ctx) {
     if (ctx.transferFromImageBitmap) ctx.transferFromImageBitmap(surface.transferToImageBitmap());
     else ctx.drawImage(surface, 0, 0);
   }
-  return {cache, draw, reset, presentFrame};
+  return {cache, adjust, draw, reset, presentFrame};
 }

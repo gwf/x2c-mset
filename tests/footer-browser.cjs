@@ -6,8 +6,64 @@ if (!candidate) throw Error('Pass the viewer URL and an optional baseline URL.')
 
 // Both viewers use the same colors for the navigation pixel comparisons.
 async function comparisonPalette(frame) {
-  await frame.evaluate(() => mandelbrotPalette.setPalette({seed:0,stops:12,cycles:1,phase:0,contrast:100}));
-  await frame.waitForFunction(() => !mandelbrotPalette.diagnostics().palettePending);
+  await frame.evaluate(() => {
+    if (window.mandelbrotPalette) {
+      mandelbrotPalette.setPalette({seed:0,stops:12,cycles:1,phase:0,contrast:100});
+      document.querySelector('canvas').style.filter = 'none';
+    } else {
+      for (const [id,n] of [['stops',12],['cycles',1],['phase',0],['saturation',100],['brightness',100],['contrast',100]]) {
+        const input = document.getElementById(id);
+        input.value = n;
+        input.dispatchEvent(new Event('input'));
+      }
+    }
+  });
+  await frame.waitForFunction(isSettled, null, {timeout:120000});
+}
+
+function isSettled() {
+  if (window.sharedViewer) return sharedViewer.stats().completed && !sharedViewer.stats().pendingWorkers;
+  const d = window.mandelbrotPalette?.diagnostics();
+  return d && !d.palettePending && !d.fading && performance.getEntriesByName('still-done').length;
+}
+
+async function readView() {
+  const c = document.querySelector('canvas');
+  const ctx = new OffscreenCanvas(c.width,c.height).getContext('2d');
+  ctx.drawImage(c,0,0);
+  const data = ctx.getImageData(0,0,c.width,c.height).data;
+  const camera = new URLSearchParams(location.hash.slice(1)).get('view').split(',').map(Number);
+  const packed = await new Response(new Blob([data]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+  const pixels = await new Promise(resolve => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(',')[1]);
+    reader.readAsDataURL(new Blob([packed]));
+  });
+  return {camera,pixels};
+}
+
+function compareView(candidate, frozen, label) {
+  for (let i = 0; i < 3; i++)
+    assert(Math.abs(candidate.camera[i] - frozen.camera[i]) <= 1e-12 * Math.max(1,Math.abs(frozen.camera[i])), label + ' camera ' + candidate.camera + ' vs ' + frozen.camera);
+  const unpack = s => require('node:zlib').gunzipSync(Buffer.from(s,'base64'));
+  const a = unpack(candidate.pixels), b = unpack(frozen.pixels);
+  assert.equal(a.length,b.length);
+  let changed = 0, sum = 0, max = 0;
+  for (let i = 0; i < a.length; i += 4) {
+    let peak = 0;
+    for (let c = i; c < i+3; c++) {
+      const delta = Math.abs(b[c]-a[c]);
+      sum += delta;
+      peak = Math.max(peak,delta);
+    }
+    if (peak) changed++;
+    max = Math.max(max,peak);
+  }
+  console.log(label, changed, 'changed pixels of', a.length/4, 'max', max, 'mean channel difference', sum/(a.length*.75));
+  // Small camera rounding differences can change long orbits near the boundary.
+  // The fixed-camera native RGBA checks in viewer.cjs require exact equality.
+  assert(changed < .005 * (a.length/4), label + ' differs in at least 0.5% of pixels');
+  assert(sum/(a.length*.75) < .1,label + ' mean exceeds 0.1 channel levels');
 }
 
 async function probe(browser, origin, ratio, newControls) {
@@ -16,23 +72,18 @@ async function probe(browser, origin, ratio, newControls) {
   page.on('pageerror', e => errors.push(e.message));
   try {
     const hash = '#view=-0.6789885087176368,0.3422573003072447,12.67636563576087&palette=0,0,4,3,100,100,100';
-    await page.goto(origin + '/still-embed.html?test&iterations=512' + hash);
+    await page.goto(origin + '/still-embed.html?test' + hash);
     await page.locator('main').evaluate(main => {
       main.style.cssText='width:1096px;margin:0';
       main.querySelector('iframe').style.height='690px';
     });
     const frame = page.frames().find(f => f.parentFrame());
-    const settled = () => frame.waitForFunction(() => performance.getEntriesByName('still-done').length);
+    const settled = () => frame.waitForFunction(isSettled, null, {timeout:120000});
     await settled();
     const canvas = await frame.locator('canvas').first().boundingBox();
     assert.equal(canvas.width,1094);
     assert.equal(canvas.height,688);
-    const state = () => frame.evaluate(async () => {
-      const c = document.querySelector('canvas');
-      const bytes = c.getContext('2d').getImageData(0,0,c.width,c.height).data;
-      return {camera:mandelbrotPalette.diagnostics().camera,
-        pixels:Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).join(',')};
-    });
+    const state = () => frame.evaluate(readView);
     const initial = await state();
     async function point(name) {
       await frame.waitForFunction(n => {
@@ -59,11 +110,11 @@ async function probe(browser, origin, ratio, newControls) {
       const cycles = frame.locator('#cycles');
       assert.equal(await cycles.inputValue(),'3');
       assert.equal(await frame.locator('#stops').inputValue(),'4');
-      const jobs = () => frame.evaluate(() => mandelbrotPalette.diagnostics().sampleJobs);
+      const jobs = () => frame.evaluate(() => sharedViewer.stats().transfers);
       const originalJobs = await jobs();
       for (const count of [1,2,10,3]) {
         await cycles.fill(String(count));
-        await frame.waitForFunction(n => mandelbrotPalette.diagnostics().palette.cycles === n,count);
+        await settled();
         const recolored = await state();
         assert.equal(recolored.pixels === initial.pixels,count === 3);
         assert.equal(await jobs(),originalJobs,'Cycles recolors saved escape samples');
@@ -172,7 +223,7 @@ async function probe(browser, origin, ratio, newControls) {
       assert.notEqual(await frame.locator('#rotation').inputValue(),'0');
       await page.keyboard.press('Home');
       assert.equal(await frame.locator('#rotation').inputValue(),'0');
-      await frame.waitForFunction(() => !mandelbrotPalette.diagnostics().palettePending);
+      await settled();
       assert.deepEqual(await state(), initial);
     }
     if (newControls) await click('tray');
@@ -183,7 +234,7 @@ async function probe(browser, origin, ratio, newControls) {
     if (newControls) assert(await frame.locator('#knobs').isHidden());
     await settled(); const pan = await state();
     await page.mouse.wheel(0,-100);
-    await frame.waitForFunction(old => mandelbrotPalette.diagnostics().camera.scale !== old, pan.camera.scale);
+    await frame.waitForFunction(old => +new URLSearchParams(location.hash.slice(1)).get('view').split(',')[2] !== old, pan.camera[2]);
     await settled(); const wheel = await state();
     if (newControls) {
       await page.mouse.move(300,canvas.y+canvas.height-3);
@@ -202,7 +253,7 @@ async function footerMotion(browser, origin) {
   const page = await browser.newPage({viewport:{width:480,height:320},reducedMotion:'no-preference'});
   try {
     await page.clock.install();
-    await page.goto(origin + '/still.html?test&fullscreen&iterations=512#view=-0.72,0.12,3');
+    await page.goto(origin + '/still.html?test&fullscreen#view=-0.72,0.12,3');
     await page.waitForFunction(() => window.mandelbrotControls?.bounds('depth').w > 0);
     await page.clock.pauseAt(await page.evaluate(() => Date.now()+100));
     const y = () => page.evaluate(() => mandelbrotControls.bounds('depth').y);
@@ -241,7 +292,7 @@ async function pinch(browser, origin, testFooter) {
   const page = await browser.newPage({viewport:{width:480,height:320},deviceScaleFactor:2,hasTouch:true});
   try {
     await page.goto(origin + '/still.html?test&fullscreen#view=-0.72,0.12,3');
-    const settled = () => page.waitForFunction(() => performance.getEntriesByName('still-done').length);
+    const settled = () => page.waitForFunction(isSettled, null, {timeout:120000});
     await settled();
     if (testFooter) {
       await page.waitForFunction(() => window.mandelbrotControls);
@@ -250,6 +301,8 @@ async function pinch(browser, origin, testFooter) {
       await page.waitForFunction(() => mandelbrotControls.bounds('next').w > 0);
       await page.waitForFunction(() => mandelbrotControls.bounds('next').w === 0);
     }
+    await page.goto(origin + '/still.html?test&fullscreen#view=-0.72,0.12,3&palette=0,0,12,1,100,100,100');
+    await settled();
     await comparisonPalette(page);
     const cdp = await page.context().newCDPSession(page);
     for (const [type,xs] of [['touchStart',[170,310]],['touchMove',[155,325]],
@@ -257,12 +310,7 @@ async function pinch(browser, origin, testFooter) {
       await cdp.send('Input.dispatchTouchEvent',{type,touchPoints:xs.map((x,id) => ({x,y:140,id}))});
     }
     await settled();
-    return await page.evaluate(async () => {
-      const c = document.querySelector('canvas');
-      const data = c.getContext('2d').getImageData(0,0,c.width,c.height).data;
-      return {camera:mandelbrotPalette.diagnostics().camera,
-        pixels:Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)))};
-    });
+    return await page.evaluate(readView);
   } finally { await page.close(); }
 }
 
@@ -272,13 +320,13 @@ async function pinch(browser, origin, testFooter) {
     for (const ratio of [1,2]) {
       const before = baseline && await probe(browser,baseline,ratio,false);
       const after = await probe(browser,candidate,ratio,true);
-      if (before) assert.deepEqual(after,before);
+      if (before) for (const name of ['initial','pan','wheel']) compareView(after[name],before[name],name+' DPR '+ratio);
       console.log('Checked launch, footer, pan and wheel at DPR',ratio);
     }
     await footerMotion(browser,candidate);
     console.log('Verified eased entry, exit, reversal and reduced motion.');
     const touch = await pinch(browser,candidate,true);
-    if (baseline) assert.deepEqual(touch,await pinch(browser,baseline,false));
+    if (baseline) compareView(touch,await pinch(browser,baseline,false),'pinch');
     console.log('Checked touch pinch at the default iteration ceiling.');
   } finally { await browser.close(); }
 })().catch(error => {console.error(error);process.exitCode=1;});

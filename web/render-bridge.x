@@ -3,8 +3,10 @@
 
 static Raster raster;
 static Navigation nav;
+static Camera pointer_origin;
 static MapSettings settings;
 static ColorRamp ramp;
+static IndexedPalette indexed;
 static RenderBatch batch;
 static unsigned texture_id;
 
@@ -16,9 +18,9 @@ int view_frame(int w, int h) {
   if (!nav.zoom) nav = home_navigation();
   return nav.frame(raster, w, h, settings, ramp);
 }
+void view_begin_move(void) { pointer_origin = nav.camera(raster.camera.width, raster.camera.height); }
 void view_move(double x, double y, double to_x, double to_y, double factor) {
-  Camera c = nav.camera(raster.camera.width, raster.camera.height);
-  nav.move(c, x, y, to_x, to_y, factor);
+  nav.move(pointer_origin, x, y, to_x, to_y, factor);
 }
 void view_scroll(double x, double y, double octaves) {
   nav.scroll(raster.camera.width, raster.camera.height, x, y, octaves);
@@ -32,10 +34,26 @@ double view_slider(void) => log(nav.zoom) / log(nav.max_zoom(raster.camera.width
 cui_color *view_colors(void) => ramp.colors;
 float *view_positions(void) => ramp.positions;
 void view_palette(int count, int rotation, int cycles, int saturation, int brightness) {
+  ramp.indexed = &indexed;
   ramp.count = count;
   settings = (MapSettings){.rotation = rotation, .cycles = cycles, .saturation = saturation, .brightness = brightness};
   raster.recolor(settings, ramp);
 }
+void view_adjust(int saturation, int brightness) {
+  settings.saturation = saturation;
+  settings.brightness = brightness;
+}
+void view_apply_adjustment(void) {
+  update_color_table(settings, ramp);
+  raster.adjust_filters(settings, ramp);
+}
+const uint16_t *view_color_keys(void) => raster.step ? NULL : raster.keys;
+int view_table_rows(void) => (FIRST_COLOR + ramp.count * SEGMENT_COLORS + 255) / 256;
+const cui_color *view_color_table(void) {
+  update_color_table(settings, ramp);
+  return indexed.adjusted;
+}
+
 const cui_color *view_pixels(void) => raster.shown();
 int view_present(double now, double duration) { return raster.present(now, duration); }
 int view_fading(void) => raster.fading || raster.motion.active;

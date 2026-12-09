@@ -1,4 +1,4 @@
-// Run against the built spike and its unchanged browser reference on a private port.
+// Exercise the built viewer and optionally compare a separately served frozen prototype.
 const assert = require('node:assert/strict');
 const {spawn} = require('node:child_process');
 const {createHash} = require('node:crypto');
@@ -99,16 +99,11 @@ async function main() {
     const done = () => page.waitForFunction(() => window.sharedViewer?.stats().completed);
     const stats = () => page.evaluate(() => sharedViewer.stats());
     const fileHash = async file => createHash('sha256').update(await fs.readFile(file)).digest('hex');
-    await page.goto(root + 'shared.html?page&test' + fixture);
+    await page.goto(root + 'shared.html?page&test&software' + fixture);
     await done();
     // The resizable same-origin embed stores the live camera in its outer URL.
     const host = await browser.newPage({viewport:{width:480,height:320}});
     try {
-      await host.route('**/still.html*', route => {
-        const target = new URL(route.request().url());
-        target.pathname = target.pathname.replace('still.html', 'shared.html');
-        return route.fulfill({status:302,headers:{location:target.href}});
-      });
       await host.goto(root + 'still-embed.html?test' + fixture);
       const embedded = host.frames().find(frame => frame.parentFrame());
       await embedded.waitForFunction(() => window.sharedViewer?.stats().completed);
@@ -120,6 +115,7 @@ async function main() {
       assert.equal(new URL(host.url()).hash, new URL(embedded.url()).hash);
       assert(Number(new URLSearchParams(new URL(host.url()).hash.slice(1)).get('view').split(',')[2]) > 16);
     } finally { await host.close(); }
+    await require('./palette-pixels.cjs').checkDialPixels(browser, root + 'still.html');
     await checkTwoWheels(page);
     await checkCachedProjection(browser, root + 'shared.html');
     const first = await digest(page);
@@ -184,21 +180,16 @@ async function main() {
     await done();
     assert.equal(await digest(page), await fileHash('builds/checks/home.rgba'));
     await page.setViewportSize({width:768,height:512});
-    let run = 0, reference;
-    for (const file of ['still','shared','shared','still','still','shared']) {
-      const shared = file === 'shared';
-      // A zero fade separates the renderer cost from the reference's deliberate animation.
-      await page.goto(root + file + '.html?page&test&fade=0&run=' + (++run) + fixture);
-      const mark = shared ? 'shared-done' : 'still-done';
-      await page.waitForFunction(name => performance.getEntriesByName(name).length > 0, mark);
-      const measured = await page.evaluate(([first,done]) => [first,done].map(name =>
-        Math.round(performance.getEntriesByName(name)[0].startTime)), [shared?'shared-preview':'still-step-32',mark]);
-      const hash = await digest(page);
-      console.log(file, '768x512 navigation to first pass / settled ms:', ...measured, hash);
-      if (file === 'still') reference = hash;
-      else assert.equal(hash, reference);
-    }
+    // Saved shared.html links and the public entry point must render identical pixels.
+    let reference;
     for (const file of ['still', 'shared']) {
+      await page.goto(root + file + '.html?page&test&fade=0' + fixture);
+      await done();
+      const hash = await digest(page);
+      if (reference) assert.equal(hash, reference);
+      reference = hash;
+    }
+    for (const mode of ['layers', 'software']) {
       const margin = await browser.newPage({viewport:{width:320,height:240}});
       try {
         // Keep the first projected frame visible before any new samples arrive.
@@ -210,15 +201,17 @@ async function main() {
             }
           };
         });
-        await margin.goto(root + file + '.html?page&test&fade=0#view=-1.8,0.05,8');
-        await margin.waitForFunction(f => performance.getEntriesByName(f + '-done').length, file);
+        await margin.goto(root + 'still.html?page&test&' + mode + '&fade=0#view=-1.8,0.05,8');
+        await margin.waitForFunction(() => window.sharedViewer?.stats().completed);
         await margin.waitForTimeout(1000);
         await margin.evaluate(() => { window.holdReplies = true; });
         await margin.mouse.move(160,120);
         await margin.mouse.wheel(0,200);
         await margin.waitForFunction(() => Number(new URLSearchParams(location.hash.slice(1)).get('view').split(',')[2]) < 7);
         const colored = await margin.evaluate(() => {
-          const pixels = document.querySelector('canvas').getContext('2d').getImageData(0,0,320,240).data;
+          const ctx = new OffscreenCanvas(320,240).getContext('2d');
+          ctx.drawImage(document.querySelector('canvas'),0,0);
+          const pixels = ctx.getImageData(0,0,320,240).data;
           let n = 0;
           for (let y = 0; y < 240; y++) for (let x = 0; x < 320; x++) {
             if (x >= 15 && x < 305 && y >= 15 && y < 225) continue;
@@ -227,9 +220,9 @@ async function main() {
           }
           return n;
         });
-        assert.equal(colored, 15900, file + ' exposed border');
-        if (file === 'shared') {
-          await margin.goto(root + 'shared.html?page&test&fade=0#view=-0.519,0.477,32');
+        assert.equal(colored, 15900, mode + ' exposed border');
+        if (mode === 'software') {
+          await margin.goto(root + 'still.html?software&page&test&fade=0#view=-0.519,0.477,32');
           await margin.waitForFunction(() => window.sharedViewer?.stats().completed && !sharedViewer.stats().pendingWorkers);
           await margin.evaluate(() => { window.holdReplies = true; });
           const native = await fs.readFile('builds/checks/motion.rgba');
@@ -277,10 +270,10 @@ async function main() {
       } finally { await margin.close(); }
     }
     for (const [label, url] of [
-      ['spike', root + 'shared.html'], ['checkpoint', root + 'still.html'],
+      ['default', root + 'still.html'],
       ...(process.env.BASELINE_URL ? [['frozen', process.env.BASELINE_URL + '/still.html']] : []),
     ]) {
-      const shared = label === 'spike';
+      const shared = label === 'default';
       await page.setViewportSize({width:320,height:240});
       const settled = async () => {
         if (shared) return done();
@@ -288,7 +281,17 @@ async function main() {
           !mandelbrotPalette.diagnostics().fading);
       };
       await page.goto(url + '?test&page&fade=0' + fixture);
-      await settled();
+      async function settlePalette() {
+        await settled();
+        if (shared) return;
+        // Reopening the frozen viewer preserves its camera but drops its palette fragment.
+        await page.evaluate(() => {
+          mandelbrotPalette.setPalette({seed:42,stops:6,cycles:4,phase:270,contrast:100});
+          document.querySelector('canvas').style.filter = 'saturate(50%) brightness(120%)';
+        });
+        await page.waitForFunction(() => !mandelbrotPalette.diagnostics().palettePending);
+      }
+      await settlePalette();
       assert.equal(await digest(page), first, label + ' direct 16x');
       await page.mouse.move(160,120);
       const start = await page.evaluate(() => location.hash);
@@ -299,7 +302,7 @@ async function main() {
       const landed = page.url();
       await page.goto('about:blank');
       await page.goto(landed);
-      await settled();
+      await settlePalette();
       const coldHash = await digest(page);
       console.log(label, 'noninteger zoom-out matches fresh reopen:', pathHash === coldHash);
       if (shared) assert.equal(pathHash, coldHash);

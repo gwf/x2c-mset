@@ -24,7 +24,7 @@ With the toolchain installed, run either command from the repository root.
 
 `make native` builds `builds/mset.app` and the command-line entry point `builds/mset`. The native app uses the x2c orbit sampler, palette coloring, and footer. It evaluates the shared palette generator with the system JavaScriptCore framework. Rendering and input run locally without a web server.
 
-`make web-build` writes the static viewer to `builds/viewer/`. Serve this directory over HTTP. Its index opens the resizable prototype. Open `still.html?page` for the full-page view. The viewer uses WebAssembly Memory64, Web Workers, and WebGL 2. We test with Chrome.
+`make web-build` writes the static viewer to `builds/viewer/`. Serve this directory over HTTP. Its index opens the resizable viewer. Native and Wasm use the same x2c renderer for sampling, refinement, and palette arithmetic. Chrome caches settled palette indices on the GPU for brightness and saturation changes. Open `still.html?page` for the full-page view. The viewer uses WebAssembly Memory64, Web Workers, and WebGL 2. We test with Chrome.
 
 ### Share a view
 

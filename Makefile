@@ -16,10 +16,8 @@ X2C := $(X2C_HOME)/bin/x2c
 .DEFAULT_GOAL := build
 PRESET := builds/palette-defaults.x
 SOURCES := mandelbrot.x palettes.x $(PRESET)
-ASSETS := default-palette.json still-embed.html still.html still.js still-worker.js palette-images.js footer.js palettes.js PALETTE-LICENSES.txt
-LIB := builds/obj/wasm/libmandelbrot.a
-FLAGS := -O2 --no-entry $(LIB) "$(WASM_RUNTIME)" -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=1 -sEXPORT_ES6=1
-SAMPLER := _malloc,_free,_mandelbrot_checkpoint_region,_mandelbrot_strided_region,_mandelbrot_selected_region,_colorize_cyclic
+ASSETS := default-palette.json still-embed.html still.html shared.js shared-worker.js project.js footer.js palettes.js PALETTE-LICENSES.txt
+WEB_FILES := $(ASSETS) index.html shared.html footer-ui.js footer-ui.wasm render.js render.wasm
 
 .PHONY: build web web-build serve force-link
 force-link:
@@ -29,7 +27,7 @@ $(PRESET): web/default-palette.json tools/palette-constants.py
 	python3 tools/palette-constants.py "$<" "$@"
 
 build: native web-build
-web-build: $(addprefix $(STILL_OUTPUT)/,$(ASSETS)) $(STILL_OUTPUT)/index.html $(STILL_OUTPUT)/footer-ui.wasm $(STILL_OUTPUT)/sampler.wasm
+web-build: $(addprefix $(STILL_OUTPUT)/,$(ASSETS)) $(STILL_OUTPUT)/index.html $(STILL_OUTPUT)/footer-ui.wasm $(STILL_OUTPUT)/render.wasm $(STILL_OUTPUT)/shared.html
 
 web: web-build
 	python3 tools/serve.py --port "$(PORT)" --open "$(STILL_OUTPUT)"
@@ -45,44 +43,29 @@ $(STILL_OUTPUT)/index.html: web/still-embed.html
 	mkdir -p "$(STILL_OUTPUT)"
 	cp web/still-embed.html "$@"
 
-ifeq ($(wildcard $(STILL_OUTPUT)/sampler.js),)
-$(STILL_OUTPUT)/sampler.wasm: force-link
-endif
-$(STILL_OUTPUT)/sampler.wasm: $(SOURCES) Makefile web/wasm-cc $(WASM_RUNTIME) $(X2C)
-	mkdir -p "$(STILL_OUTPUT)" "builds/obj/wasm"
-	"$(X2C)" build --kind static-library -O2 \
-	  --package-dir "$(WASM_PACKAGES)" --cc "$(WASM_CC)" --ar emar --meta-cc cc \
-	  -I "$(WASM_CUI_INCLUDE)" --c-include-dir "$(WASM_CUI_INCLUDE)" \
-	  --build-dir "builds/obj/wasm" --output "$(LIB)" $(SOURCES)
-	"$(WASM_CC)" $(FLAGS) -sENVIRONMENT=worker -sEXPORTED_FUNCTIONS=$(SAMPLER) \
-	  -sEXPORTED_RUNTIME_METHODS=HEAPF32,HEAPF64,HEAPU8 -o "$(STILL_OUTPUT)/sampler.js"
-
-SPIKE_SOURCES := web/render-bridge.x navigation.x render.x $(SOURCES)
-SPIKE_EXPORTS := _view_motion_opacity,_view_take_margin,_view_publication,_view_layer_data,_view_project_layers,_view_cache_layers,_view_origin_layer,_view_phases,_view_seek,_view_frame,_view_move,_view_scroll,_view_depth,_view_zoom,_view_real,_view_imaginary,_view_slider,_view_colors,_view_positions,_view_palette,_view_pixels,_view_present,_view_fading,_view_step,_view_covered,_view_preview_ready,_view_points,_view_jobs,_view_take,_view_run,_view_accept
+WEB_RENDER_SOURCES := web/render-bridge.x navigation.x render.x $(SOURCES)
+WEB_RENDER_EXPORTS := _view_motion_opacity,_view_take_margin,_view_publication,_view_layer_data,_view_project_layers,_view_cache_layers,_view_origin_layer,_view_phases,_view_seek,_view_frame,_view_begin_move,_view_move,_view_scroll,_view_depth,_view_zoom,_view_real,_view_imaginary,_view_slider,_view_colors,_view_positions,_view_palette,_view_adjust,_view_apply_adjustment,_view_color_keys,_view_color_table,_view_table_rows,_view_pixels,_view_present,_view_fading,_view_step,_view_covered,_view_preview_ready,_view_points,_view_jobs,_view_take,_view_run,_view_accept
+# Keep existing development commands and saved viewer URLs working.
 .PHONY: spike spike-web check-spike
-spike-web: spike
-	python3 tools/serve.py --port "$(PORT)" --open --page "shared.html?page&layers" "$(STILL_OUTPUT)"
-
-check-spike: spike check-native
+spike: web-build
+spike-web: web
+check-spike: web-build check-native
 	node tests/shared-viewer.cjs
-
-spike: web-build $(STILL_OUTPUT)/project.js $(STILL_OUTPUT)/shared.html $(STILL_OUTPUT)/shared.js $(STILL_OUTPUT)/shared-worker.js $(STILL_OUTPUT)/render.wasm
 
 $(STILL_OUTPUT)/shared.html: web/still.html
 	mkdir -p "$(@D)"
-	sed 's/still.js?preview=8/shared.js/' "$<" > "$@"
-
-$(STILL_OUTPUT)/project.js $(STILL_OUTPUT)/shared.js $(STILL_OUTPUT)/shared-worker.js: $(STILL_OUTPUT)/%: web/%
-	mkdir -p "$(@D)"
 	cp "$<" "$@"
 
-$(STILL_OUTPUT)/render.wasm: $(SPIKE_SOURCES) Makefile web/wasm-cc $(WASM_RUNTIME) $(X2C)
-	mkdir -p "$(STILL_OUTPUT)" builds/obj/wasm/spike
+ifeq ($(wildcard $(STILL_OUTPUT)/render.js),)
+$(STILL_OUTPUT)/render.wasm: force-link
+endif
+$(STILL_OUTPUT)/render.wasm: $(WEB_RENDER_SOURCES) Makefile web/wasm-cc $(WASM_RUNTIME) $(X2C)
+	mkdir -p "$(STILL_OUTPUT)" builds/obj/wasm/renderer
 	"$(X2C)" build --kind static-library -O2 -Xcc -msimd128 --package-dir "$(WASM_PACKAGES)" --cc "$(WASM_CC)" --ar emar --meta-cc cc \
-	  -I "$(WASM_CUI_INCLUDE)" --c-include-dir "$(WASM_CUI_INCLUDE)" --build-dir builds/obj/wasm/spike \
-	  --output builds/obj/wasm/librender.a $(SPIKE_SOURCES)
+	  -I "$(WASM_CUI_INCLUDE)" --c-include-dir "$(WASM_CUI_INCLUDE)" --build-dir builds/obj/wasm/renderer \
+	  --output builds/obj/wasm/librender.a $(WEB_RENDER_SOURCES)
 	"$(WASM_CC)" -O2 -msimd128 --no-entry builds/obj/wasm/librender.a "$(WASM_RUNTIME)" -sALLOW_MEMORY_GROWTH=1 \
-	  -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web,worker -sEXPORTED_FUNCTIONS=$(SPIKE_EXPORTS) \
+	  -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web,worker -sEXPORTED_FUNCTIONS=$(WEB_RENDER_EXPORTS) \
 	  -sEXPORTED_RUNTIME_METHODS=HEAPU8 -o "$(STILL_OUTPUT)/render.js"
 
 FOOTER_UI_EXPORTS := _footer_init,_footer_frame,_footer_pointer,_footer_key,_footer_mirror_focus,_footer_scroll,_footer_leave,_footer_focus,_footer_set_ramp_count,_footer_colors,_footer_positions,_footer_set_view,_footer_adjust,_footer_depth,_footer_popup,_footer_over_panel,_footer_over_info,_footer_bounds,_footer_events,_footer_post_notice,_mandelbrot_footer_state,_mandelbrot_footer_step
@@ -155,7 +138,7 @@ $(APP)/MacOS/mset: native/main.x $(NATIVE_SOURCES) native/mac.h builds/obj/nativ
 
 .PHONY: check-native
 check-native: builds/checks/native-render
-	"$<" builds/checks/native.rgba builds/checks/native-filtered.rgba builds/checks/home.rgba builds/checks/motion.rgba builds/checks/two-wheels.rgba
+	"$<" builds/checks/native.rgba builds/checks/native-filtered.rgba builds/checks/home.rgba builds/checks/motion.rgba builds/checks/two-wheels.rgba builds/checks/dials.rgba
 
 builds/checks/native-render: tests/native-render.x native/workers.x navigation.x $(RENDER_SOURCES) builds/obj/native/mac.o Makefile
 	mkdir -p "$(@D)"
@@ -166,8 +149,9 @@ builds/checks/native-render: tests/native-render.x native/workers.x navigation.x
 .PHONY: check dist
 check: native web-build check-native check-footer-shots
 	node tests/viewer.cjs
+	node tests/shared-viewer.cjs
 
 dist: native web-build
 	mkdir -p builds/dist
 	ditto -c -k --keepParent builds/mset.app "builds/dist/mset-macos-$(shell uname -m).zip"
-	python3 tools/package-web.py "$(STILL_OUTPUT)" "$(APP)/Resources/licenses" builds/dist/mset-web.zip
+	python3 tools/package-web.py "$(STILL_OUTPUT)" "$(APP)/Resources/licenses" builds/dist/mset-web.zip $(WEB_FILES)

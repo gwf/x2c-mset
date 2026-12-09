@@ -9,9 +9,10 @@ const fullscreen = document.querySelector('#fullscreen');
 const params = new URLSearchParams(location.search);
 if (parent !== window) viewport.classList.add('embedded');
 else if (params.has('page')) viewport.classList.add('page');
+if (params.has('fullscreen')) viewport.classList.add('expanded');
 const core = await createRenderer();
 let projector, projecting = false, newPass = false, cachedDraws = 0;
-if (params.has('layers')) {
+if (!params.has('software')) {
   try { projector = createProjector(core); }
   catch (error) { console.warn('Using the software projector.', error); }
 }
@@ -67,6 +68,7 @@ function publish() {
     if (!projecting) projector?.cache();
     if (!projecting && !core._view_fading() && !core._view_step() && !completed) {
       completed = true;
+      projector?.adjust(ctx);
       performance.mark('shared-done');
     }
   });
@@ -119,6 +121,7 @@ for (let i = 0; i < Math.min(6, navigator.hardwareConcurrency || 1); i++) {
 
 function update() {
   if (failed) return;
+  applyAdjustment();
   projector?.reset();
   projecting = newPass = false;
   if (!core._view_frame(canvas.width, canvas.height))
@@ -130,17 +133,37 @@ function update() {
   dispatch();
 }
 
-function paletteChanged(_palette, values) {
-  canvas.style.filter = 'none'; // The shared x2c color pass includes saturation and brightness.
+let colorKey, adjustedDisplay = false;
+function applyAdjustment() {
+  if (!adjustedDisplay) return;
+  adjustedDisplay = false;
+  core._view_apply_adjustment();
+  projector?.reset();
+}
+function paletteChanged(values) {
   if (values === colors) return;
   if (projecting) update();
-  projector?.reset();
   colors = values;
   const [seed, rotation, stops, cycles, saturation, contrast, brightness] = colors.split(',').map(Number);
-  const ramp = paletteWithStops(seed, stops, contrast);
-  core.HEAPU8.set(ramp.colors, Number(core._view_colors()));
-  new Float32Array(core.HEAPU8.buffer, Number(core._view_positions()), stops).set(ramp.positions);
-  core._view_palette(stops, rotation, cycles, saturation, brightness);
+  const key = [seed, rotation, stops, cycles, contrast].join(',');
+  if (key === colorKey) {
+    core._view_adjust(saturation, brightness);
+    if (completed && !pendingWorkers && projector?.adjust(ctx)) {
+      adjustedDisplay = true;
+      syncLink();
+      return;
+    }
+    core._view_apply_adjustment();
+    paint();
+  } else {
+    colorKey = key;
+    const ramp = paletteWithStops(seed, stops, contrast);
+    core.HEAPU8.set(ramp.colors, Number(core._view_colors()));
+    new Float32Array(core.HEAPU8.buffer, Number(core._view_positions()), stops).set(ramp.positions);
+    core._view_palette(stops, rotation, cycles, saturation, brightness);
+  }
+  adjustedDisplay = false;
+  projector?.reset();
   if (core._view_pixels()) { completed = false; syncLink(); publish(); }
 }
 
@@ -159,6 +182,7 @@ const at = event => {
           y: (event.clientY - box.top) * canvas.height / box.height};
 };
 const pointers = new Map();
+let pointerStart;
 function gesture() {
   const [a, b] = pointers.values();
   return b ? {x: (a.x + b.x)/2, y: (a.y + b.y)/2, span: Math.hypot(a.x-b.x,a.y-b.y)} : a;
@@ -177,20 +201,28 @@ function requestView() {
     publish();
   }
 }
+function beginPointerGesture() {
+  if (!pointers.size) return;
+  pointerStart = gesture();
+  core._view_begin_move();
+}
 canvas.onpointerdown = event => {
   if (event.button || pointers.size === 2) return;
   canvas.setPointerCapture(event.pointerId);
   pointers.set(event.pointerId, at(event));
+  beginPointerGesture();
 };
 canvas.onpointermove = event => {
   if (!pointers.has(event.pointerId)) return;
-  const from = gesture();
+  const from = pointerStart;
   pointers.set(event.pointerId, at(event));
   const to = gesture();
   core._view_move(from.x, from.y, to.x, to.y, from.span && to.span ? to.span / from.span : 1);
   requestView();
 };
-canvas.onlostpointercapture = event => pointers.delete(event.pointerId);
+canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = event => {
+  if (pointers.delete(event.pointerId)) beginPointerGesture();
+};
 canvas.onwheel = event => {
   event.preventDefault();
   const p = at(event);
@@ -201,6 +233,7 @@ canvas.onwheel = event => {
     else { syncLink(); dispatch(); }
   }, 50);
   const units = event.deltaMode === 1 ? 1/3 : event.deltaMode === 2 ? 80 : .01;
+  applyAdjustment();
   core._view_scroll(p.x, p.y, Math.log2(1.2) * Math.max(-240, Math.min(240, -event.deltaY * units)));
   if (projector?.draw(ctx, fade, newPass)) {
     projecting = true;
@@ -213,20 +246,43 @@ canvas.onwheel = event => {
   } else requestView();
 };
 slider.oninput = () => { core._view_depth(slider.valueAsNumber); update(); };
-fullscreen.onclick = () => document.fullscreenElement ? document.exitFullscreen() : viewport.requestFullscreen();
-document.onfullscreenchange = () => {
-  fullscreen.setAttribute('aria-pressed', String(!!document.fullscreenElement));
+// The embedding page owns the viewer frame, including its resize control.
+const fullscreenTarget = window.frameElement?.closest('main') ?? viewport;
+const fullscreenDocument = fullscreenTarget.ownerDocument;
+function syncFullscreen() {
+  const native = fullscreenDocument.fullscreenElement === fullscreenTarget;
+  fullscreen.setAttribute('aria-label', native ? 'Exit fullscreen' : 'Enter fullscreen');
+  fullscreen.setAttribute('aria-pressed', String(native));
   controls?.refresh();
-};
-
-const linked = new URLSearchParams(location.hash.slice(1)).get('view')?.split(',').map(Number);
-if (linked?.length === 3 && linked.every(Number.isFinite)) core._view_seek(...linked);
-const initial = initialColors(canvas);
-paletteChanged(initial.palette, initial.fragment);
+}
+fullscreen.addEventListener('click', async () => {
+  try {
+    if (fullscreenDocument.fullscreenElement === fullscreenTarget) await fullscreenDocument.exitFullscreen();
+    else await fullscreenTarget.requestFullscreen();
+  } catch {
+    document.querySelector('#viewer-error').textContent = 'This browser could not enter display fullscreen.';
+  }
+});
+fullscreenDocument.addEventListener('fullscreenchange', syncFullscreen);
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && viewport.classList.contains('expanded')) {
+    viewport.classList.remove('expanded');
+    syncFullscreen();
+  }
+});
+const hash = new URLSearchParams(location.hash.slice(1));
+const linked = hash.get('view')?.split(',').map(Number);
+const scale = Number(hash.get('scale'));
+if (linked?.length >= 2 && linked.slice(0,2).every(Number.isFinite) && scale > 0 && Number.isFinite(scale)) {
+  const box = canvas.getBoundingClientRect(), ratio = Math.min(2, Math.max(1, devicePixelRatio));
+  const home = Math.max(4 / Math.round(box.width * ratio), 3 / Math.round(box.height * ratio));
+  core._view_seek(linked[0], linked[1], Math.min(Number.MAX_VALUE, home / scale));
+} else if (linked?.length === 3 && linked.every(Number.isFinite) && linked[2] >= 1) core._view_seek(...linked);
+paletteChanged(initialColors());
 resize();
 new ResizeObserver(resize).observe(canvas);
 window.onhashchange = () => location.reload();
-controls = await mountFooter(viewport, paletteChanged, fragment, params.has('layers') ? 'shared.html?layers' : 'shared.html');
+controls = await mountFooter(viewport, paletteChanged, fragment);
 if (params.has('test')) window.sharedViewer = {
   seek(x,y,z) { core._view_seek(x,y,z); update(); },
   stats: () => ({completed, pendingWorkers, points: core._view_points(), fading: !!core._view_fading(), step: core._view_step(), peakWorkers, transfers, cachedDraws}),

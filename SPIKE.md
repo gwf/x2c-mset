@@ -8,7 +8,7 @@ Zoom out once. Some of the old image still covers the window. A coarse margin ca
 
 That decision is now in one place. The owner sends small batches of sample coordinates to workers. Each worker returns escape values and coarse orbit checkpoints. Only the owner updates the raster. A reply for an earlier camera generation cannot overwrite a newer view. The owner also retains up to three completed sample planes within a 64 MiB history budget. A palette change can therefore recolor a restored view without running the orbit calculation again.
 
-macOS schedules batches with Grand Central Dispatch and uploads a texture through x2cui. The browser transfers batches to workers and paints an RGBA buffer to a canvas. Both hosts translate input into the same navigation operations. Window management, accessibility, clipboard, and download APIs still require platform code. The original browser controller remains on this branch for side-by-side comparison.
+macOS schedules batches with Grand Central Dispatch and uploads a texture through x2cui. The browser transfers batches to workers and paints an RGBA buffer to a canvas. Both hosts translate input into the same navigation operations. Window management, accessibility, clipboard, and download APIs still require platform code. The original browser controller is preserved in the frozen baseline.
 
 ## What ran
 
@@ -573,7 +573,7 @@ These are individual runs. The regressions at that revision also withheld worker
 
 At `c835d84` the native app already used the shared renderer. The ordinary browser build, its index and the downloadable site still used the separate browser renderer. The shared browser required `shared.html?layers` for cached GPU projection.
 
-**Palette editing is the clearest remaining browser regression.** On a settled 1536×1024 canvas at 16×, eight keyboard steps increased brightness from 118 to 126. Across two runs per viewer, Chrome spent a median 52.10 ms handling each input on the shared viewer and 0.25 ms on the frozen viewer. This measures synchronous main-thread work through the input handler. The frozen viewer changes the canvas display filter. The shared renderer recolors its retained layers and visible samples. Run `node tests/palette-timing.cjs SHARED_URL FROZEN_URL` to repeat the comparison.
+**Before the palette fix, editing brightness stalled the browser.** On a settled 1536×1024 canvas at 16×, eight keyboard steps increased brightness from 118 to 126. Across two runs per viewer, Chrome spent a median 52.10 ms handling each input on the shared viewer and 0.25 ms on the frozen viewer. This measures synchronous main-thread work through the input handler. The frozen viewer changes the canvas display filter. The shared renderer recolors its retained layers and visible samples. Run `node tests/palette-timing.cjs SHARED_URL FROZEN_URL` to repeat the comparison.
 
 At 349.9 million×, the shared viewer presented seven of eight first reversing wheels in under 1 ms. One in→out reversal took 16.67 ms, including 0.20 ms to submit the canvas. The frozen viewer took 0.51–4.52 ms on those eight turns. Chrome matched all 128 inputs on each viewer. In the separate image replay, outward contrast measured 30.81 versus 38.94 on the frozen browser. The shared viewer recorded 192 out→in flashes versus 594 across 10,404 sample positions. The six-tap filter remains in use. The interrupted exterior checks found zero black border pixels across 32 Chrome and 72 native camera changes.
 
@@ -597,8 +597,21 @@ The gesture test exercised the production native input handler and offscreen dra
 
 The original browser scatters individual high-contrast pixels across 16 waves and refines its offscreen margin. The shared renderer samples wide surroundings during visible refinement and prepares two additional offscreen margins after the visible pixels are complete. The order of refinement and the fade during a reversal still differ. Long interactive sessions, memory pressure, and other browsers remain unverified.
 
+## Palette dials on the default shared renderer
+
+At rest, the browser caches a 16-bit palette index for each pixel. A brightness or saturation edit uploads the adjusted colors and draws the indexed image. The shared x2c color arithmetic supplies both the GPU lookup table and native pixels. When navigation resumes, the browser applies the last settings to the retained layers before projecting them.
+
+Headless Chrome received 16 trusted keyboard steps per dial per viewer at 1536×1024 and 16× magnification. Two runs per viewer alternated the order (shared, frozen, frozen, shared). The frame column measures Chrome's presentation feedback for the next animation frame following the input. It excludes physical display timing.
+
+| Dial | Shared handler median | Frozen handler median | Shared next frame median | Frozen next frame median |
+| --- | ---: | ---: | ---: | ---: |
+| Brightness | 0.55 ms | 0.30 ms | 11.78 ms | 18.36 ms |
+| Saturation | 0.90 ms | 0.60 ms | 10.51 ms | 16.60 ms |
+
+At 320×240, six combinations of brightness and saturation produced the exact native RGBA bytes in Chrome's composited screenshot and downloaded PNG. The test covers the GPU and software paths, a change with worker replies pending, and a reversal after a palette edit. The timings above apply to a settled view.
+
 ## Run the comparison
 
-From this worktree with the repository prerequisites installed, `make spike-web PORT=4427` opens the spike. `make run` opens the native app. The original browser remains available at `/still.html?page` on the spike server.
+Run `make web` for the shared Wasm renderer and `make run` for the native app. Both `still.html` and existing `shared.html` links open the shared renderer. Use a separately served `ba2033a` checkout for the original viewer.
 
-Run `make check-spike` for the cross-host pixel and worker tests. Set `BASELINE_URL` to a separately running frozen viewer to include its navigation result. Run `make check` for the original browser and footer suite. Run `python3 tests/native-frames.py` to repeat the offscreen timings against the committed checkout.
+Run `make check` for the native, Wasm, footer, export, and navigation checks. Set `BASELINE_URL` to the frozen viewer's origin for the browser comparison. Run `node tests/palette-timing.cjs SHARED_URL FROZEN_URL` to compare dial input and Chrome presentation timing. Run `python3 tests/native-frames.py` for the offscreen native timings.

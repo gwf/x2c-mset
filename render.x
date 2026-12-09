@@ -44,12 +44,9 @@ Camera centered_camera(int w, int h, double real, double imaginary, double scale
                   h};
 }
 
-static void _color_samples(cui_color *pixels, const float *samples, int count,
-                           const MapSettings &s, const ColorRamp &ramp) {
-  colorize_cyclic(pixels, samples, count, ramp.colors, ramp.positions,
-                  ramp.count, ((360 - s.rotation) % 360) / 360.f, .125 * s.cycles);
+static void _adjust_colors(cui_color *pixels, int count, const MapSettings &s) {
   if (s.saturation == 100 && s.brightness == 100) return;
-  // The browser applies saturate() to 8-bit channels before its brightness table.
+  // Round and clamp saturation to 8-bit channels before applying brightness.
   // Keep luma in thousandths so half-channel values round consistently.
   int saturation = s.saturation;
   float brightness = s.brightness / 100.f;
@@ -63,6 +60,18 @@ static void _color_samples(cui_color *pixels, const float *samples, int count,
       rgb[k] = fminf(255, channel * brightness);
     }
   }
+}
+
+static void _color_samples(cui_color *pixels, const float *samples, int count,
+                           const MapSettings &s, const ColorRamp &ramp, uint16_t *keys) {
+  colorize_indexed(pixels, samples, count, ramp.colors, ramp.positions,
+                   ramp.count, ((360 - s.rotation) % 360) / 360.f, .125 * s.cycles, keys, ramp.indexed);
+  _adjust_colors(pixels, count, s);
+}
+
+static void _map_colors(cui_color *pixels, const uint16_t *keys, int count, const ColorRamp &ramp) {
+  const cui_color *table = ramp.indexed->adjusted;
+  for (int i = 0; i < count; i++) pixels[i] = table[keys[i]];
 }
 
 // Jobs contain values only. A worker never sees a pointer into the owner's raster.
@@ -106,27 +115,35 @@ typedef struct SampleImage {
   cui_color *colors, *mips;
   bool sparse;
   unsigned texture_id; // Assigned when this immutable grid is uploaded by a host.
+  uint16_t *keys;
 } SampleImage;
 
 void SampleImage.close(SampleImage &image) {
+  free(image.keys);
   free(image.samples);
   free(image.colors);
   free(image.mips);
   image = (SampleImage){0};
 }
 
-void SampleImage.recolor(SampleImage &image, const MapSettings &s, const ColorRamp &ramp) {
+void SampleImage.recolor(SampleImage &image, const MapSettings &s, const ColorRamp &ramp, bool filter_only) {
   free(image.mips);
   image.mips = NULL;
   if (!image.samples) return;
   int cols = (image.camera.width + image.step - 1) / image.step;
   int rows = (image.camera.height + image.step - 1) / image.step;
+  if (filter_only && image.keys) {
+    _map_colors(image.colors, image.keys, cols * rows, ramp);
+    return;
+  }
+  if (ramp.indexed && !image.keys) image.keys = calloc((size_t)cols * rows, sizeof *image.keys);
   image.sparse = false;
   for (int i = 0; i < cols * rows;) {
     int start = i;
     while (i < cols * rows && !isnan(image.samples[i])) i++;
-    if (i > start) _color_samples(image.colors + start, image.samples + start, i - start, s, ramp);
+    if (i > start) _color_samples(image.colors + start, image.samples + start, i - start, s, ramp, image.keys ? image.keys + start : NULL);
     if (i < cols * rows) {
+      if (image.keys) image.keys[i] = 0;
       image.colors[i++] = (cui_color){0};
       image.sparse = true;
     }
@@ -219,7 +236,7 @@ bool SampleImage.cover(SampleImage &image, const Camera &c, const MapSettings &s
       }
     }
   }
-  next.recolor(s, ramp);
+  next.recolor(s, ramp, false);
   _smooth_backdrop(next);
   image.close();
   image = next;
@@ -273,6 +290,7 @@ typedef struct Raster {
   float *samples;
   unsigned char *exact, *spacing;
   cui_color *pixels, *display;
+  uint16_t *keys;
   double last_frame, last_change;
   bool dirty, fading, visible, projected, covered;
   MandelbrotOrbit *coarse;
@@ -295,6 +313,7 @@ void Raster.close(Raster &r) {
   r.detail_margin.close();
   r.pending_margin.close();
   r.motion.close();
+  free(r.keys);
   free(r.samples);
   free(r.exact);
   free(r.spacing);
@@ -689,6 +708,8 @@ static Bounds _project_rect(const Camera &c, cui_color *pixels, SampleImage &ima
       size_t from = (size_t)(int)(y0 + y) * cols + (int)(x0 + left), n = right - left;
       memcpy(pixels + at, colors + from, n * sizeof *pixels);
       if (target) {
+        if (target->keys && image.keys) memcpy(target->keys + at, image.keys + from, n * sizeof *target->keys);
+        else if (target->keys) { free(target->keys); target->keys = NULL; }
         memcpy(target->samples + at, image.samples + from, n * sizeof *target->samples);
         memset(target->spacing + at, 0, n); memset(target->exact + at, 1, n);
       }
@@ -805,7 +826,7 @@ void Raster.retain_preview(Raster &r, SampleImage &image, const Bounds *clip) {
 static size_t _preview_bytes(const SampleImage &image) {
   int step = image.step;
   return (size_t)((image.camera.width + step - 1) / step) * ((image.camera.height + step - 1) / step) *
-         (sizeof(float) + sizeof(cui_color));
+         (sizeof(float) + sizeof(cui_color) + (image.keys ? sizeof(uint16_t) : 0));
 }
 
 // A dense grid supplies the entire overlap. Visit lower-resolution sources
@@ -859,31 +880,49 @@ static void _paint_sources(Raster &r, Bounds clip, bool fresh) {
   _paint_layers(r.camera, r.pixels, &r, layers, count, clip, fresh);
 }
 
-void Raster.recolor(Raster &r, const MapSettings &s, const ColorRamp &ramp) {
+void update_color_table(const MapSettings &s, const ColorRamp &ramp) {
+  int n = FIRST_COLOR + ramp.count * SEGMENT_COLORS;
+  ramp.indexed->base[1] = CUI_RGB(0);
+  memcpy(ramp.indexed->adjusted, ramp.indexed->base, n * sizeof(cui_color));
+  _adjust_colors(ramp.indexed->adjusted, n, s);
+}
+
+static void _recolor(Raster &r, const MapSettings &s, const ColorRamp &ramp, bool filter_only) {
   r.dirty = true;
   r.projected = false;
   r.motion.close();
   r.settings = s;
   r.ramp = ramp;
-  r.surroundings.recolor(s, ramp);
-  r.backdrop.recolor(s, ramp);
+  r.surroundings.recolor(s, ramp, filter_only);
+  r.backdrop.recolor(s, ramp, filter_only);
   _smooth_backdrop(r.backdrop);
-  r.margin.recolor(s, ramp);
+  r.margin.recolor(s, ramp, filter_only);
   _smooth_backdrop(r.margin);
-  r.detail_margin.recolor(s, ramp);
-  r.pending_margin.recolor(s, ramp);
-  for (int i = 0; i < 3; i++) r.history[i].recolor(s, ramp);
-  for (int i = 0; i < r.preview_count; i++) r.previews[i].recolor(s, ramp);
+  r.detail_margin.recolor(s, ramp, filter_only);
+  r.pending_margin.recolor(s, ramp, filter_only);
+  for (int i = 0; i < 3; i++) r.history[i].recolor(s, ramp, filter_only);
+  for (int i = 0; i < r.preview_count; i++) r.previews[i].recolor(s, ramp, filter_only);
   if (!r.samples) return;
   int count = r.camera.width * r.camera.height;
-  if (!r.step) _color_samples(r.pixels, r.samples, count, s, ramp);
+  if (!r.step && filter_only && r.keys) _map_colors(r.pixels, r.keys, count, ramp);
+  else if (!r.step) _color_samples(r.pixels, r.samples, count, s, ramp, r.keys);
   else {
     for (int i = 0; i < count; i++) {
-      if (r.spacing[i] == 0) _color_samples(r.pixels + i, r.samples + i, 1, s, ramp);
-      else r.spacing[i] = 255;
+      if (r.spacing[i]) r.spacing[i] = 255;
+      else if (filter_only && r.keys) r.pixels[i] = ramp.indexed->adjusted[r.keys[i]];
+      else _color_samples(r.pixels + i, r.samples + i, 1, s, ramp, r.keys ? r.keys + i : NULL);
     }
     _paint_sources(r, (Bounds){0, 0, r.camera.width, r.camera.height}, false);
   }
+}
+
+void Raster.recolor(Raster &r, const MapSettings &s, const ColorRamp &ramp) {
+  _recolor(r, s, ramp, false);
+}
+
+void Raster.adjust_filters(Raster &r, const MapSettings &s, const ColorRamp &ramp) {
+  _recolor(r, s, ramp, ramp.indexed != NULL);
+  r.visible = false; // Show a dial edit on the next frame, without a refinement fade.
 }
 
 // Keep up to three completed sample planes, newest first. The active frame is separate.
@@ -892,10 +931,13 @@ static void _remember(Raster &r) {
   size_t budget = 64 * 1024 * 1024;
   int slot = 0;
   SampleImage views[4] = {{r.camera, 1, r.samples, r.pixels}, r.history[0], r.history[1], r.history[2]};
+  views[0].keys = r.keys;
+  r.keys = NULL;
   r.samples = NULL;
   r.pixels = NULL;
   for (int i = 0; i < 4; i++) {
     size_t bytes = (size_t)views[i].camera.width * views[i].camera.height * (sizeof(float) + sizeof(cui_color));
+    if (views[i].keys) bytes += (size_t)views[i].camera.width * views[i].camera.height * sizeof(uint16_t);
     if (views[i].samples) bytes += _mip_count(views[i].camera.width, views[i].camera.height) * sizeof(cui_color);
     if (views[i].samples && slot < 3 && bytes <= budget) {
       r.history[slot++] = views[i];
@@ -923,6 +965,7 @@ bool Raster.set_view(Raster &r, Camera view, const MapSettings &s, const ColorRa
   // after the new allocations succeed. Its samples stay invalid until accepted.
   bool reuse = !hit && r.step && !aligned && w == old.width && h == old.height;
   if (!reuse) {
+    if (ramp.indexed && !hit) next.keys = calloc(count, sizeof *next.keys);
     if (!hit) next.pixels = calloc(count, sizeof *next.pixels);
     next.display = malloc(count * sizeof *next.display);
     if (!hit) next.samples = calloc(count, sizeof *next.samples);
@@ -949,6 +992,7 @@ bool Raster.set_view(Raster &r, Camera view, const MapSettings &s, const ColorRa
     _align_motion(next.motion, old, r.display, view);
   }
   if (reuse) {
+    next.keys = r.keys; r.keys = NULL;
     next.samples = r.samples; r.samples = NULL;
     next.pixels = r.pixels; r.pixels = NULL;
     next.display = r.display; r.display = NULL;
@@ -957,6 +1001,7 @@ bool Raster.set_view(Raster &r, Camera view, const MapSettings &s, const ColorRa
     memset(next.exact, 0, count);
   }
   if (hit) {
+    next.keys = hit->keys;
     next.samples = hit->samples;
     next.pixels = hit->colors;
     free(hit->mips);
@@ -979,6 +1024,8 @@ bool Raster.set_view(Raster &r, Camera view, const MapSettings &s, const ColorRa
     for (int y = kept.y; kept.right > kept.x && y < kept.bottom; y++) {
       size_t to = (size_t)y * w + kept.x, from = (size_t)(y + dy) * old.width + (size_t)(kept.x + dx);
       size_t n = kept.right - kept.x;
+      if (next.keys && r.keys) memcpy(next.keys + to, r.keys + from, n * sizeof *r.keys);
+      else if (!r.keys && next.keys) { free(next.keys); next.keys = NULL; }
       memcpy(next.samples + to, r.samples + from, n * sizeof *r.samples);
       memcpy(next.pixels + to, r.pixels + from, n * sizeof *r.pixels);
       memcpy(next.exact + to, r.exact + from, n);
@@ -1103,7 +1150,7 @@ static void _publish_level(Raster &r) {
   // A short pass can finish without resolving even one deep orbit. Keep
   // the preceding colored grid available to the next pan or wheel event.
   if (!has_sample) { level.close(); return; }
-  level.recolor(r.settings, r.ramp);
+  level.recolor(r.settings, r.ramp, false);
   r.retain_preview(level, &r.work);
 }
 
@@ -1267,7 +1314,7 @@ static void _advance(Raster &r) {
     for (int y = r.work.y; y < r.work.bottom; y++) {
       size_t at = (size_t)y * r.camera.width + r.work.x;
       int width = r.work.right - r.work.x;
-      _color_samples(r.pixels + at, r.samples + at, width, r.settings, r.ramp);
+      _color_samples(r.pixels + at, r.samples + at, width, r.settings, r.ramp, r.keys ? r.keys + at : NULL);
       memset(r.spacing + at, 0, width);
     }
   }
@@ -1310,6 +1357,7 @@ static bool _take_margin(Raster &r, RenderJob &job) {
     next->step = step;
     next->samples = calloc(count, sizeof *next->samples);
     next->colors = malloc(count * sizeof *next->colors);
+    if (r.ramp.indexed) next->keys = calloc(count, sizeof *next->keys);
     if (!next->samples || !next->colors) { SampleImage.close(*next); return false; }
     r.margin_cursor = r.margin_received = 0;
   }
@@ -1424,7 +1472,7 @@ bool Raster.accept(Raster &r, const RenderJob &j) {
     Camera c = next->camera;
     int step = next->step;
     if (r.surround_received == ((c.width + step - 1) / step) * ((c.height + step - 1) / step)) {
-      SampleImage.recolor(*next, r.settings, r.ramp);
+      SampleImage.recolor(*next, r.settings, r.ramp, false);
       if (r.motion_surroundings && r.surroundings.colors) r.retain_preview(r.surroundings, NULL);
       else r.surroundings.close();
       r.publication++;
@@ -1442,7 +1490,7 @@ bool Raster.accept(Raster &r, const RenderJob &j) {
   if (j.kind == MARGIN_JOB) {
     SampleImage *next = &r.pending_margin;
     memcpy(next->samples + j.x, j.samples, j.count * sizeof(float));
-    _color_samples(next->colors + j.x, j.samples, j.count, r.settings, r.ramp);
+    _color_samples(next->colors + j.x, j.samples, j.count, r.settings, r.ramp, next->keys ? next->keys + j.x : NULL);
     r.margin_received += j.count;
     int step = next->step;
     if (r.margin_received == ((next->camera.width + step - 1) / step) * ((next->camera.height + step - 1) / step)) {

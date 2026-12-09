@@ -497,7 +497,7 @@ static void _two_wheels(const char *path, const MapSettings &s, const ColorRamp 
 }
 
 int main(int argc, char **argv) {
-  _require(argc >= 2 && argc <= 6, "expected native render output and optional filtered, home, motion and two-wheel fixtures");
+  _require(argc >= 2 && argc <= 7, "expected native render output and optional filtered, home, motion, two-wheel and dial fixtures");
   Raster r = {0};
   defer r.close();
   MapSettings s = {.stops = DEFAULT_STOPS, .cycles = DEFAULT_CYCLES, .saturation = 100,
@@ -554,6 +554,17 @@ int main(int argc, char **argv) {
     r.recolor(s, ramp);
     _write_rgba(r, argv[2]);
   }
+  if (argc >= 7) {
+    File out = File.open(argv[6], "wb");
+    int values[][2] = {{100,120}, {50,120}, {200,120}, {200,0}, {0,200}, {100,100}};
+    for (int i = 0; i < 6; i++) {
+      s.saturation = values[i][0];
+      s.brightness = values[i][1];
+      r.recolor(s, ramp);
+      _require(out.write_all(r.pixels, 320 * 240 * sizeof *r.pixels), "could not write dial fixture");
+    }
+    _require(out.close() == 0, "could not close dial fixture");
+  }
   Camera deep = centered_camera(198, 131, -.552269972639047, .472756529840722, 0x1p-35);
   _require(r.set_view(deep, s, ramp), "could not set deep camera");
   _settle(r);
@@ -565,7 +576,7 @@ int main(int argc, char **argv) {
     _require(r.set_view(centered_camera(321, 241, -.5, 0, home_scale(321, 241)), preset, ramp), "could not set home camera");
     _settle(r);
     _write_rgba(r, argv[3]);
-    if (argc == 6) _two_wheels(argv[5], preset, ramp);
+    if (argc >= 6) _two_wheels(argv[5], preset, ramp);
     if (argc >= 5) _write_motion(argv[4], preset, ramp);
   }
   puts("Matched single-pass samples after two interrupted pans and at deep zoom.");

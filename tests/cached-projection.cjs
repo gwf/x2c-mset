@@ -90,7 +90,7 @@ async function checkCachedProjection(browser, base) {
     await settled(page);
     const after = await pixels(page), link = page.url();
     await page.goto('about:blank');
-    await page.goto(link.replace('?layers&', '?'));
+    await page.goto(link.replace('?layers&', '?software&'));
     await settled(page);
     assert.equal(await pixels(page), after, 'interrupted refinement must match a cold software render');
     await page.setViewportSize({width:320,height:240});

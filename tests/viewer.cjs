@@ -28,7 +28,7 @@ const server = createServer(async (request, response) => {
 });
 
 async function ready(page) {
-  await page.waitForFunction(() => performance.getEntriesByName('still-done').length &&
+  await page.waitForFunction(() => performance.getEntriesByName('shared-done').length &&
     document.querySelector('#rotation').value === '90' &&
     document.querySelector('#viewer-error').textContent === '');
   // A settled image can still be fading in.
@@ -37,7 +37,9 @@ async function ready(page) {
 
 async function pixelHash(frame) {
   return frame.locator('canvas').first().evaluate(async canvas => {
-    const bytes = canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+    const ctx = new OffscreenCanvas(canvas.width,canvas.height).getContext('2d');
+    ctx.drawImage(canvas,0,0);
+    const bytes = ctx.getImageData(0,0,canvas.width,canvas.height).data;
     return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),
       x => x.toString(16).padStart(2,'0')).join('');
   });
@@ -65,21 +67,18 @@ async function pixelHash(frame) {
     const home = page.frames().find(frame => frame.parentFrame());
     await home.waitForFunction(() => window.mandelbrotControls);
     await page.locator('iframe').evaluate(frame => {frame.style.width = '323px'; frame.style.height = '243px';});
-    await home.waitForFunction(() => document.querySelector('canvas').width === 321 && performance.getEntriesByName('still-done').length);
+    await home.waitForFunction(() => document.querySelector('canvas').width === 321 && performance.getEntriesByName('shared-done').length);
     const preset = '1740915533,0,3,3,67,144,118';
     const homeState = await home.evaluate(async () => {
       document.getElementById('copy-link').click();
       const canvas = document.querySelector('canvas');
-      return {link: window.copied, camera: mandelbrotPalette.diagnostics().camera,
-        scale: Math.max(4 / canvas.width, 3 / canvas.height), filter: canvas.style.filter,
+      return {link: window.copied,
+        filter: getComputedStyle(canvas).filter,
         depth: document.querySelector('.zoom-slider').valueAsNumber};
     });
     assert.equal(new URL(homeState.link).hash, '#view=-0.5,0,1&palette=' + preset);
-    assert.equal(homeState.camera.scale, homeState.scale);
     assert.equal(homeState.depth, 0);
-    assert.equal(homeState.filter, 'saturate(67%) brightness(118%)');
-    assert.deepEqual(await home.evaluate(() => mandelbrotPalette.diagnostics().palette),
-      {seed:1740915533, phase:0, stops:3, cycles:3, contrast:144});
+    assert.equal(homeState.filter, 'none');
     await home.waitForTimeout(650);
     const homePixels = await home.evaluate(() => {
       const canvas = document.querySelector('canvas');
@@ -111,7 +110,7 @@ async function pixelHash(frame) {
     const frame = reopened.frames().find(f => f.parentFrame());
     await ready(frame);
     assert.equal(await pixelHash(frame),expected);
-    // Change the CSS-only palette adjustments before exporting the visible pixels.
+    // Change the palette adjustments before exporting the visible pixels.
     await page.evaluate(() => {
       for (const [id,value] of [['saturation',50],['brightness',120]]) {
         const input = document.getElementById(id);

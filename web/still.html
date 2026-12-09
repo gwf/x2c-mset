@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Mandelbrot · Coarse preview blur</title>
+<title>mset · Mandelbrot explorer</title>
 <style>
   :root { color-scheme: dark; background: #101112; color: #e3e4e5; font: 14px/1.4 system-ui, sans-serif; }
   * { box-sizing: border-box; }
@@ -53,24 +53,8 @@
       <p>Made by <a id="author-link" href="https://flake.org" target="_blank" rel="noopener">GWF</a>
         in <a id="x2c-link" href="https://x2c-lang.dev" target="_blank" rel="noopener">x2c</a>. <a id="repo-link" href="https://github.com/gwf/x2c-mset" target="_blank" rel="noopener">GitHub</a></p>
     </section>
-    <span id="rates"></span>
-    <button id="replay" hidden>Replay</button>
-    <section id="panel" aria-label="Rendering tweaks" hidden>
-      <label for="spacing">First preview spacing <select id="spacing"><option value="4">4 pixels</option><option value="8">8 pixels</option><option value="16">16 pixels</option><option value="32" selected>32 pixels</option></select></label>
-      <label for="updates">Final detail updates <select id="updates"><option>1</option><option>2</option><option>4</option><option>8</option><option selected>16</option></select></label>
-      <small>Each final pass uses this many updates across the view. Pixels near strong color changes tend to arrive earlier.</small>
-      <label for="fade">Detail fade <output for="fade">500 ms</output></label>
-      <input type="range" id="fade" min="0" max="1000" step="10" value="500">
-      <small>Successive updates blend together. An active fade continues when you zoom or reverse. A cached view appears immediately when no fade is active.</small>
-      <label for="blur">Preview blur <output for="blur">100%</output></label>
-      <input type="range" id="blur" min="0" max="200" step="5" value="100" aria-describedby="blur-help">
-      <small id="blur-help">Includes the coarse perimeter revealed by zooming out. Resized full-detail images also use browser filtering independently of this slider. 0% leaves hard cell edges. At 50%, neighboring colors blend across half a coarse cell. At 100% the blend spans a full cell. At 200% it uses a half-size copy.</small>
-      <label for="iterations">Iteration limit <select id="iterations"><option>512</option><option>2048</option><option>8192</option><option>16384</option><option>32768</option><option selected>65536</option></select></label>
-      <small>Changing a setting replays from a blank canvas. Zooming carries the visible image forward.</small>
-      <button type="button" id="defaults">Restore defaults</button>
-    </section>
   </div>
     <span role="alert" id="viewer-error"></span>
 </main>
-<script type="module" src="./still.js?preview=8"></script>
+<script type="module" src="./shared.js"></script>
 </html>

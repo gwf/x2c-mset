@@ -27,18 +27,9 @@ function paletteSettings(wasm) {
 const initialValues = sharedPalette ?? [defaultPalette.seed, defaultPalette.rotation, defaultPalette.stops,
   defaultPalette.cycles, defaultPalette.saturation, defaultPalette.contrast, defaultPalette.brightness];
 
-function renderPalette(values, canvas) {
-  const [seed, angle, stops, cycles, saturation, contrast, brightness] = values;
-  canvas.style.filter = saturation === 100 && brightness === 100 ? 'none'
-    : 'saturate(' + saturation + '%) brightness(' + brightness + '%)';
-  return {seed, stops, cycles, contrast, phase: (360 - angle) % 360};
-}
+export function initialColors() { return initialValues.join(','); }
 
-export function initialColors(canvas) {
-  return {palette: renderPalette(initialValues, canvas), fragment: initialValues.join(',')};
-}
-
-export async function mountFooter(viewport, setPalette, viewFragment, pageName = 'still.html') {
+export async function mountFooter(viewport, setPalette, viewFragment) {
   const byId = id => document.getElementById(id);
   const overlay = byId('controls-overlay'), canvas = viewport.querySelector('canvas');
   const elements = names.map(name => name === 'depth' ? viewport.querySelector('.zoom-slider') : byId(name));
@@ -70,7 +61,7 @@ export async function mountFooter(viewport, setPalette, viewFragment, pageName =
     const dialValues = [angle, stops, cycles, angle, saturation, contrast, brightness];
     paletteNames.forEach((name,i) => { byId(name).value = dialValues[i]; });
     const values = paletteFields.map(([i]) => settings[i]);
-    setPalette(renderPalette(values, canvas), values.join(','));
+    setPalette(values.join(','));
   }
   function refresh() {
     const view = [depth.valueAsNumber,
@@ -84,24 +75,22 @@ export async function mountFooter(viewport, setPalette, viewFragment, pageName =
   // full-page viewer. Any page that frames still.html shows it in embedded mode.
   function shareText(name) {
     const hash = viewFragment();
-    const page = new URL(pageName, location.href);
+    const page = new URL('still.html', location.href);
     page.search += (page.search ? '&' : '?') + 'page';
     page.hash = hash;
     if (name === 'copy-link') return page.href;
-    const frame = new URL(pageName, page);
+    const frame = new URL('still.html', page);
     frame.hash = page.hash;
     return '<iframe src="' + frame.href + '" title="Mandelbrot viewer" width="640" height="427"' +
       ' style="border:0" allow="fullscreen; clipboard-write; web-share" allowfullscreen></iframe>';
   }
-  // A PNG of the visible image at its canvas resolution. Saturation and
-  // brightness are a CSS filter on the canvas, so apply them to the copy.
+  // Copy the displayed fractal at its canvas resolution.
   // Encoding synchronously keeps sharing and clipboard writes inside the
   // click, which Safari requires.
   function snapshot() {
     const copy = document.createElement('canvas');
     copy.width = canvas.width; copy.height = canvas.height;
     const ctx = copy.getContext('2d');
-    ctx.filter = canvas.style.filter || 'none';
     ctx.drawImage(canvas, 0, 0);
     const bytes = atob(copy.toDataURL('image/png').split(',')[1]);
     const data = new Uint8Array(bytes.length);

@@ -9,7 +9,8 @@ const boundary = [-.5190637251986551, .47663772949624233];
 const baselineZoom = 40.93833443467833;
 
 async function replay(browser, url, kind, edges, traceWheel) {
-  const shared = url.pathname.endsWith('/shared.html');
+  const html = await fetch(url);
+  const shared = (await html.text()).includes('src="./shared.js');
   const script = shared ? 'shared' : 'still';
   const page = await browser.newPage({viewport: {width: 768, height: 512}, deviceScaleFactor: 2});
   try {
@@ -42,7 +43,7 @@ async function replay(browser, url, kind, edges, traceWheel) {
     });
     const start = pan || edges ? [-1.6, .8, 32] : [...boundary, outward ? baselineZoom : baselineZoom / 8];
     url.searchParams.set('page', '');
-    if (traceWheel || url.searchParams.has('layers')) url.searchParams.set('test', '');
+    if (traceWheel || shared) url.searchParams.set('test', '');
     url.hash = 'view=' + start + '&palette=' + palette;
     await page.goto(String(url));
     await page.waitForFunction(name => window.readCamera?.() && performance.getEntriesByName(name + '-done').length, script);
@@ -127,7 +128,7 @@ async function replay(browser, url, kind, edges, traceWheel) {
     assert.ok(Math.abs(zoom / end[2] - 1) < 1e-7);
     const intervals = trace.slice(1).map((row,i) => row[0]-trace[i][0]).sort((a,b) => a-b);
     const quantile = q => intervals[Math.ceil(q*intervals.length)-1];
-    const cachedDraws = url.searchParams.has('layers') ? await page.evaluate(() => sharedViewer.stats().cachedDraws) : undefined;
+    const cachedDraws = shared && !url.searchParams.has('software') ? await page.evaluate(() => sharedViewer.stats().cachedDraws) : undefined;
     console.log(JSON.stringify({viewer: url.origin + url.pathname, kind, edges, presentation, cachedDraws, cameras: trace.length, medianMs: quantile(.5),
       p95Ms: quantile(.95), firstMs: trace[0][0]-inputStart, lastMs: trace.at(-1)[0]-inputStart}));
   } finally { await page.close(); }
