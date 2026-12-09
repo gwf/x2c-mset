@@ -525,6 +525,39 @@ Chrome matched all 1,024 shared and 512 frozen wheel positions to presentation f
 
 The exterior check found zero black pixels in the four-pixel borders across 32 changed Chrome cameras and 61 changed native cameras. The native input replay ran offscreen. The native/Wasm detail-retention suite passed.
 
+### Chrome compositor timing on a reversal
+
+On macOS, Chrome 158 traced a 16.62 ms in→out reversal during the eight-pixel refinement pass. Viz started drawing the preceding frame 0.15 ms before the reversing wheel reached the viewer. The new surface was active 0.61 ms after dispatch. Viz drew it on the following display tick. A second trace recorded the same sequence at 17.43 ms. Several preceding refinement frames in that trace were also drawn one tick after arrival.
+
+| In→out reversal, elapsed from wheel dispatch | Canvas submitted | Viz received surface | Viz started draw and swap | Chrome presentation feedback |
+| --- | ---: | ---: | ---: | ---: |
+| Shared viewer before the change, slow turn | 0.23 ms | 0.60 ms | 16.53 ms | 16.62 ms |
+| Shared viewer before the change, ordinary turn | 0.12 ms | 0.41 ms | 0.44 ms | 3.71 ms |
+| Frozen browser `ba2033a`, ordinary turn | 0.11 ms | 0.49 ms | 0.51 ms | 0.65 ms |
+| Direct bitmap presentation, ordinary turn | 0.14 ms | 0.50 ms | 0.53 ms | 0.72 ms |
+
+In the ordinary shared turn, Chrome's GPU process spent 3.08 ms waiting for Dawn commands to be scheduled for the IOSurface. That wait was below 0.01 ms in the 16.62 ms turn. The two delays have different causes.
+
+The WebGL projector now transfers its completed bitmap to the visible canvas through `bitmaprenderer`. Software refinement writes a complete image to an offscreen 2D canvas and transfers it to the same visible canvas. Browsers without bitmap transfer use the previous Canvas 2D path. The six-tap projection, camera, worker scheduling and motion fade use the same code as before.
+
+The live replay started at 349.9 million× and interrupted refinement in both directions. Each batch used a fresh headless Chrome page, a 1536×1024 canvas, and eight round trips. Timing runs used trusted wheel events and omitted pixel readback.
+
+| Viewer | Reversals | Median in→out | Median out→in | Slowest reversal | At least 16 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Frozen browser `ba2033a` | 32 | 0.73 ms | 2.92 ms | 5.06 ms | 0 |
+| Previous shared browser `e34d0e7` | 80 | 3.62 ms | 4.08 ms | 17.43 ms | 3 |
+| Shared browser with direct bitmap presentation | 64 | 0.72 ms | 0.72 ms | 1.28 ms | 0 |
+
+Chrome matched all 1,024 wheel positions in the revised viewer to presentation feedback. In those four batches, the median delay before dispatch was 30.5–31.3 ms. The table starts at dispatch. It does not measure physical display scanout.
+
+A fixed-clock replay compared 33 complete 640×400 RGBA frames across both presentation paths. All matched byte for byte. The replay included software refinement, intermediate fades and the first wheel after each reversal. A Chrome compositor screenshot matched the corresponding 128×96 canvas crop at rest and at both first reversals. With live workers, the two viewers recorded the same 33 in→out flashes and 192 out→in flashes. Both measured 26.65 inward contrast and 30.81 outward contrast. The exterior border check found zero black pixels across 32 browser poses and 59 offscreen native poses.
+
+Run `node tests/bitmap-presentation.cjs SHARED_URL` to compare the bitmap path with the Canvas 2D fallback at fixed times. An optional second URL compares two builds. To save a full Chrome trace with its original surface identifiers, run the following command once per viewer. The JSON report lists the reversing wheels and their trace timestamps in microseconds.
+
+```sh
+MSET_GPU_TRACE=reversal.json.gz node tests/reversal-fidelity.cjs --interrupt --timing --cycles=8 "$VIEWER_URL"
+```
+
 ## Remaining differences
 
 The original browser scatters individual high-contrast pixels across 16 waves and refines its offscreen margin. The shared renderer samples wide surroundings during visible refinement and prepares two additional offscreen margins after the visible pixels are complete. The order of refinement and the fade during a reversal still differ. Long interactive sessions, memory pressure, and other browsers remain unverified.

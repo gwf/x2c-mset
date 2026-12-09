@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const {setTimeout: delay} = require('node:timers/promises');
 const {chromium} = require('playwright');
-const {startTrace} = require('./chrome-presentation.cjs');
+const {startTrace, afterSoftwarePaint} = require('./chrome-presentation.cjs');
 const palette = '1740915533,0,3,3,67,144,118';
 const boundary = [-.5190637251986551, .47663772949624233];
 const baselineZoom = 40.93833443467833;
@@ -18,10 +18,8 @@ async function replay(browser, url, kind, edges, traceWheel) {
       const response = await route.fetch();
       let body = await response.text();
       if (shared) {
-        const draw = 'ctx.putImageData(new ImageData(bytes, canvas.width, canvas.height), 0, 0);';
-        assert.ok(body.includes(draw));
-        body = body.replace(draw, draw + '\nwindow.drawn = [core._view_real(), core._view_imaginary(), core._view_zoom()];');
-        if (traceWheel) body = body.replace(draw, draw + ' window.markCamera?.(core._view_zoom());');
+        body = afterSoftwarePaint(body, 'window.drawn = [core._view_real(), core._view_imaginary(), core._view_zoom()];' +
+          (traceWheel ? ' window.markCamera?.(core._view_zoom());' : ''));
         body = body.replace('    cachedDraws++;', '    cachedDraws++; window.drawn = [core._view_real(), core._view_imaginary(), core._view_zoom()];' +
           (traceWheel ? ' window.markCamera?.(core._view_zoom());' : ''));
         body += '\nwindow.readCamera = () => window.drawn; window.targetZoom = () => core._view_zoom();';
@@ -57,7 +55,9 @@ async function replay(browser, url, kind, edges, traceWheel) {
       window.black = 0;
       const canvas = document.querySelector('canvas');
       function checkEdges() {
-        const w = canvas.width, h = canvas.height, d = 4, ctx = canvas.getContext('2d');
+        const w = canvas.width, h = canvas.height, d = 4;
+        const ctx = new OffscreenCanvas(w,h).getContext('2d');
+        ctx.drawImage(canvas,0,0);
         for (const rect of [[0,0,w,d], [0,h-d,w,d], [0,d,d,h-2*d], [w-d,d,d,h-2*d]]) {
           const {data} = ctx.getImageData(...rect);
           for (let i = 0; i < data.length; i += 4) if (!(data[i] | data[i+1] | data[i+2])) black++;

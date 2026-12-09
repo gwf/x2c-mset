@@ -4,8 +4,7 @@ const {chromium} = require('playwright');
 
 async function pixels(page) {
   const hash = await page.evaluate(async () => {
-    const c = document.querySelector('canvas');
-    const rgba = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    const rgba = readPixels();
     return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', rgba)));
   });
   return Buffer.from(hash).toString('hex');
@@ -19,6 +18,12 @@ async function checkCachedProjection(browser, base) {
   try {
     // Withhold real worker replies until the next camera has been requested.
     await page.addInitScript(() => {
+      window.readPixels = () => {
+        const c = document.querySelector('canvas');
+        const ctx = new OffscreenCanvas(c.width, c.height).getContext('2d');
+        ctx.drawImage(c, 0, 0);
+        return ctx.getImageData(0, 0, c.width, c.height).data;
+      };
       const pending = [];
       window.releaseReplies = () => {
         window.hold = false;
@@ -59,8 +64,7 @@ async function checkCachedProjection(browser, base) {
       await page.waitForFunction(() => window.hold && sharedViewer.stats().pendingWorkers);
       const before = await page.evaluate(() => {
         window.addEventListener('wheel', () => {
-          const c = document.querySelector('canvas');
-          window.firstReverse = c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+          window.firstReverse = readPixels();
         }, {once:true});
         return sharedViewer.stats().cachedDraws;
       });
@@ -108,10 +112,6 @@ async function checkCachedProjection(browser, base) {
     await page.evaluate(async () => {
       await new Promise(requestAnimationFrame);
       await new Promise(requestAnimationFrame);
-      window.readPixels = () => {
-        const c = document.querySelector('canvas');
-        return c.getContext('2d').getImageData(0,0,c.width,c.height).data;
-      };
       window.partial = readPixels();
     });
     await page.mouse.move(160,120);

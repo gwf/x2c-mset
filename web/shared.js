@@ -4,7 +4,6 @@ import {mountFooter, initialColors} from './footer.js';
 import {paletteWithStops} from './palettes.js';
 
 const canvas = document.querySelector('canvas'), viewport = canvas.closest('main');
-const ctx = canvas.getContext('2d', {alpha: false});
 const slider = document.querySelector('.zoom-slider');
 const home = document.querySelector('#home'), fullscreen = document.querySelector('#fullscreen');
 const params = new URLSearchParams(location.search);
@@ -16,6 +15,12 @@ if (params.has('layers')) {
   try { projector = createProjector(core); }
   catch (error) { console.warn('Using the software projector.', error); }
 }
+// Transfer an already rendered bitmap to the visible canvas. Stage software
+// pixels in a 2D canvas because bitmaprenderer only accepts complete bitmaps.
+const bitmap = projector && OffscreenCanvas.prototype.transferToImageBitmap &&
+  canvas.getContext('bitmaprenderer', {alpha: false});
+const ctx = bitmap || canvas.getContext('2d', {alpha: false});
+const software = bitmap ? new OffscreenCanvas(1, 1).getContext('2d', {alpha: false}) : ctx;
 const pool = [];
 let controls, colors, paintFrame = 0, inputPending = false, failed = false, completed = false;
 let inputFrame, wheelIdle = 0;
@@ -36,7 +41,8 @@ function paint() {
   if (projecting || !core._view_present(performance.now() / 1000, fade)) return;
   const at = Number(core._view_pixels());
   const bytes = new Uint8ClampedArray(core.HEAPU8.buffer, at, canvas.width * canvas.height * 4);
-  ctx.putImageData(new ImageData(bytes, canvas.width, canvas.height), 0, 0);
+  software.putImageData(new ImageData(bytes, canvas.width, canvas.height), 0, 0);
+  if (bitmap) bitmap.transferFromImageBitmap(software.canvas.transferToImageBitmap());
 }
 
 function publish() {
@@ -143,6 +149,7 @@ function resize() {
   const w = Math.max(1, Math.round(box.width * ratio)), h = Math.max(1, Math.round(box.height * ratio));
   if (canvas.width === w && canvas.height === h && core._view_pixels()) return;
   canvas.width = w; canvas.height = h;
+  if (bitmap) { software.canvas.width = w; software.canvas.height = h; }
   update();
 }
 

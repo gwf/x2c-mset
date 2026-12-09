@@ -255,7 +255,8 @@ export function createProjector(core) {
     gl.uniform3f(show.u.oldView, t.x, t.y, t.ratio);
     gl.uniform1f(show.u.opacity, opacity/256);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    ctx.drawImage(surface, 0, 0);
+    if (ctx.transferFromImageBitmap) ctx.transferFromImageBitmap(surface.transferToImageBitmap());
+    else ctx.drawImage(surface, 0, 0);
   }
   return {cache, draw, reset, presentFrame};
 }

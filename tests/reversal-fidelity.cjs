@@ -10,7 +10,7 @@ const cycles = Number(args.find(s => s.startsWith('--cycles='))?.slice(9) ?? 1);
 assert.ok(Number.isInteger(cycles) && cycles>=1 && (cycles===1 || (interrupt && timing)),
   'Repeated cycles require --interrupt --timing');
 const {installFidelityMeter} = require('./gesture-fidelity.cjs');
-const {startTrace} = require('./chrome-presentation.cjs');
+const {startTrace, afterSoftwarePaint} = require('./chrome-presentation.cjs');
 const center = exterior ? [-1.6,.8,32] : [-.6445365216307005,.4238504960836727,349897759.4806196];
 const palette = '1740915533,0,3,3,67,144,118';
 
@@ -62,8 +62,7 @@ async function replay(browser, address) {
           const s=Math.max(4/canvas.width,3/canvas.height)/core._view_zoom();
           return [Math.round(core._view_real()/s-canvas.width/2),Math.round(-core._view_imaginary()/s-canvas.height/2),s];
         }; window.drawnCamera = readCamera(); window.markCamera?.(core._view_zoom());`;
-        const upload = 'ctx.putImageData(new ImageData(bytes, canvas.width, canvas.height), 0, 0);';
-        replace(upload, upload+mark);
+        body = afterSoftwarePaint(body, mark);
         if (url.searchParams.has('layers')) replace('cachedDraws++;', 'cachedDraws++;'+mark);
         // The shared raster reports the next pitch. A transition to four means
         // that the eight-pixel grid has just been published.
@@ -127,7 +126,9 @@ async function replay(browser, address) {
       }
       scale = await page.evaluate(t => t ? cameraRead()[2] : capture(),timing);
       if (exterior && !timing) blackEdges += await page.evaluate(()=>{
-        const c=document.querySelector('canvas'), g=c.getContext('2d'), w=c.width,h=c.height;
+        const c=document.querySelector('canvas'), w=c.width,h=c.height;
+        const g=new OffscreenCanvas(w,h).getContext('2d');
+        g.drawImage(c,0,0);
         let n=0;
         for(const box of [[0,0,w,4],[0,h-4,w,4],[0,4,4,h-8],[w-4,4,4,h-8]]) {
           const p=g.getImageData(...box).data;
