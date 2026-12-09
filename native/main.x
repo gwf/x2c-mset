@@ -53,6 +53,10 @@ static bool _draw_frame(Explorer &e) {
   int w = lround(size.x * e.density), h = lround(size.y * e.density);
   if (w < 1 || h < 1) return true;
 
+  if (!e.workers.slots && !e.workers.open()) {
+    fprintf(stderr, "Could not allocate refinement workers.\n");
+    return false;
+  }
   unsigned generation = e.raster.generation;
   double scale = e.raster.camera.scale;
   if (!e.nav.frame(e.raster, w, h, *mandelbrot_footer_state(), e.ramp)) {
@@ -63,8 +67,10 @@ static bool _draw_frame(Explorer &e) {
   if (generation != e.raster.generation) e.last_camera_change = now;
   // Use the sampled view through a zoom burst. Resume refinement after the
   // same 50 ms pause used by the browser, or as soon as coverage runs out.
+  double still = now - e.last_camera_change;
   if (!e.raster.covered || now - e.last_zoom_change >= .05)
-    e.workers.frame(e.raster, now - e.last_camera_change < 1.0 / 30 ? 0 : .005);
+    e.workers.frame(e.raster, still < 1.0 / 30 ? 0 : .005,
+                    still < .05 ? MOTION_WORKERS : e.workers.capacity);
   if (e.raster.present(now, .5) && !_upload_texture(e)) return false;
 
   double max_zoom = e.nav.max_zoom(w, h);

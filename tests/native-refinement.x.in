@@ -1,0 +1,60 @@
+// Replace only main in each build. Exercise the normal input hook, workers, texture and draw loop.
+int main(void) {
+  int mode = atoi(getenv("MSET_CASE"));
+  bool gesture = mode >= 2, pan = mode == 2;
+  Offscreen screen = auto Offscreen.open(768, 512);
+  Ui ui = screen.ui();
+  ui.set_viewport(768, 512, gesture ? 2 : 1);
+  Explorer e = {.ui = ui, .nav = home_navigation()};
+  if (!_apply_palette(e)) return 1;
+  ui.set_input_hook(_viewer_input, &e);
+  defer ui.set_input_hook(NULL, NULL);
+  defer e.raster.close();
+  defer e.workers.close();
+  defer ui.image_destroy(e.texture);
+  e.nav.seek(mode ? -1.1955202441689496 : -.738, mode ? .31139516744986184 : .135,
+             mode ? 2263677651772.9004 : 16);
+  int sent = 0, peak = 0, before_motion = 0, last_active = 0;
+  double start = Time.monotonic().total_seconds();
+  double stop = 0;
+  for (;;) {
+    double before = Time.monotonic().total_seconds();
+    if (before - start > 60) return 2;
+    bool input = gesture && sent < 48 && before - start >= .100;
+    Camera previous = e.raster.camera;
+    if (input) {
+      if (!sent) {
+        if (!e.raster.step || !e.workers.active) return 3;
+        before_motion = e.workers.active;
+        cui_input_mouse_move(ui, 384, 256);
+        if (pan) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+      }
+      sent++;
+      if (pan) cui_input_mouse_move(ui, 384 + 3 * (sent <= 24 ? sent : 48 - sent), 256);
+      else cui_input_scroll(ui, 0, sent <= 24 ? .125f : -.125f);
+      if (pan && sent == 48) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+    }
+    screen.begin();
+    if (!_draw_frame(e)) return 4;
+    screen.end();
+    double end = Time.monotonic().total_seconds();
+    if (e.workers.active > peak) peak = e.workers.active;
+    if (input) {
+      if (e.raster.camera.same_view(previous)) return 5;
+      printf("frame %d %.6f %d\n", sent, (end - before) * 1000, e.workers.active);
+      last_active = e.workers.active;
+      stop = end;
+    }
+    if ((!gesture || sent == 48) && !e.raster.step) {
+      uint64_t hash = 14695981039346656037ull;
+      const unsigned char *bytes = (const unsigned char *)e.raster.pixels;
+      size_t length = (size_t)e.raster.camera.width * e.raster.camera.height * sizeof(cui_color);
+      for (size_t i = 0; i < length; i++) hash = (hash ^ bytes[i]) * 1099511628211ull;
+      printf("done %.6f %.6f %d %d %d %016llx\n", (end-start)*1000,
+             stop ? (end-stop)*1000 : 0, peak, before_motion, last_active, (unsigned long long)hash);
+      return 0;
+    }
+    double wait = 1.0/60 - (end-before);
+    if (wait > 0) usleep((unsigned)(wait*1000000));
+  }
+}

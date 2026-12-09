@@ -25,11 +25,12 @@ static void _settle(Raster &r) {
     _require(r.exact[i] && r.samples[i] == expected[i], "sample differs from single pass");
 }
 
-// Exercise the same six asynchronous slots used by the macOS frame loop.
+// Exercise the native sampling pool and collect late batches after a camera change.
 static void _check_workers(const MapSettings &s, const ColorRamp &ramp) {
   Raster r = {0};
   defer r.close();
   NativeWorkers workers = {0};
+  _require(workers.open(), "could not allocate refinement workers");
   defer workers.close();
   Camera a = centered_camera(320, 240, -.738, .135, home_scale(320, 240) / 16);
   Camera b = a;
@@ -38,8 +39,13 @@ static void _check_workers(const MapSettings &s, const ColorRamp &ramp) {
   Camera path[] = {a, b, c, b, a};
   for (int i = 0; i < 5; i++) {
     _require(r.set_view(path[i], s, ramp), "could not open worker view");
+    if (!i) {
+      workers.poll(r, MOTION_WORKERS);
+      int expected = workers.capacity < MOTION_WORKERS ? workers.capacity : MOTION_WORKERS;
+      _require(workers.active == expected, "moving view exceeded or underfilled its worker limit");
+    }
     while (r.step || workers.active) {
-      workers.poll(r);
+      workers.poll(r, workers.capacity);
       usleep(100);
     }
     _settle(r);
@@ -52,15 +58,15 @@ static void _check_workers(const MapSettings &s, const ColorRamp &ramp) {
     if (i >= 3) _require(!r.points, "return to a complete view issued work");
   }
   _require(r.set_view(centered_camera(321, 241, -.5, 0, .02), s, ramp), "resize failed");
-  workers.poll(r);
-  _require(workers.active > 1, "missing parallel work");
+  workers.poll(r, workers.capacity);
+  _require(workers.active >= (workers.capacity == 1 ? 1 : 2), "missing parallel work");
   _require(r.set_view(c, s, ramp), "could not cancel resize");
-  while (workers.active) workers.poll(r);
+  while (workers.active) workers.poll(r, MOTION_WORKERS);
   _require(!r.step && !r.points, "late workers replaced the cached view");
   _settle(r);
   Camera coast = centered_camera(320, 240, -1.8, .05, home_scale(320, 240) / 8);
   _require(r.set_view(coast, s, ramp), "could not open margin fixture");
-  while (r.step || workers.active) workers.poll(r);
+  while (r.step || workers.active) workers.poll(r, workers.capacity);
   Camera outward = centered_camera(320, 240, (coast.left + 160) * coast.scale,
                                    -(coast.top + 120) * coast.scale, coast.scale * 1.44);
   _require(r.set_view(outward, s, ramp), "could not project the margin");

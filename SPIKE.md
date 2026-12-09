@@ -581,7 +581,7 @@ The 320×240 offscreen native comparison used `054abc5`, the last separate nativ
 
 ### Native sampling parallelism
 
-The production app permits six concurrent sampling batches on a macOS dispatch queue. We changed the slot limit in an isolated build on the 16-core M4 Max (12 performance cores, four efficiency cores). Each result used three runs with the order of limits rotated.
+The fixed six-worker build permits six concurrent sampling batches on a macOS dispatch queue. We changed the slot limit in an isolated build on the 16-core M4 Max (12 performance cores, four efficiency cores). Each result used three runs with the order of limits rotated.
 
 | Measurement | Six slots | Twelve slots | Sixteen slots |
 | --- | ---: | ---: | ---: |
@@ -592,6 +592,31 @@ The production app permits six concurrent sampling batches on a macOS dispatch q
 | Same gesture, 95th-percentile draw | 25.50 ms | 24.25 ms | 24.89 ms |
 
 The gesture test exercised the production native input handler and offscreen draw loop. It excluded AppKit delivery and physical display timing. More sampling slots improved deep refinement. The cost of drawing the moving image changed little.
+
+### Adaptive native refinement
+
+The local adaptive build admits up to two sampling batches while the camera moves. After 50 ms without a camera change it admits one batch per online logical CPU, up to 16 on the M4 Max used here. Previously submitted batches finish asynchronously. The existing generation check discards obsolete samples. A covered zoom can reuse cached detail without submitting a batch.
+
+We ran six paired trials per workload against the fixed six-worker build at `7dd4265`, alternating build order. Both built from the same native viewer and used the production input handler, draw loop and worker queue. The still views measured elapsed time to exact visible samples at 768×512. The gestures used a 1536×1024 raster at 2.26 trillion×. Input started 100 ms into refinement and reversed after 24 of 48 inputs. The test scheduled one input per frame at up to 60 Hz. Each frame duration includes input, texture upload and the offscreen draw. It excludes AppKit event delivery and physical display latency.
+
+| Measurement in milliseconds | Fixed six | Adaptive, two during motion |
+| --- | ---: | ---: |
+| Still at 16×, median time to exact samples | 164.21 | 115.85 |
+| Still at 2.26 trillion×, median time to exact samples | 1779.24 | 751.45 |
+| Pan and reversal, 95th percentile draw | 19.03 | 20.49 |
+| Pan and reversal, median of six run maxima | 20.00 | 21.66 |
+| Pan and reversal, absolute slowest draw | 21.58 | 22.11 |
+| Zoom and reversal, 95th percentile draw | 20.41 | 20.49 |
+| Zoom and reversal, median of six run maxima | 21.63 | 23.13 |
+| Zoom and reversal, absolute slowest draw | 27.59 | 23.37 |
+| Time from final pan frame to exact samples, median | 7603.8 | 3144.3 |
+| Time from final zoom frame to exact samples, median | 7601.1 | 3154.2 |
+
+In every adaptive gesture run, 16 batches were outstanding at interruption and at most two remained outstanding at the end of each gesture frame. The two builds produced identical settled pixel hashes in all 24 pairs. The adaptive build more than halved deep refinement time. The median per-run worst draw still rose by 1.66 ms for pan and 1.50 ms for zoom. The lower absolute zoom maximum in the adaptive run did not extend to the median per-run maximum.
+
+An earlier six-pair trial kept six batches during motion and used up to 16 while still. Median deep refinement took 699.36 ms against its fixed-six baseline of 1668.85 ms. The slowest pan draw took 27.18 ms against 20.74 ms, and the slowest zoom draw took 24.11 ms against 22.97 ms. Both trials used the same input replay.
+
+Run `python3 tests/native-refinement.py 7dd4265 --pairs 6 --json /tmp/mset-refinement.json` to compare the working tree with the fixed-six build. The JSON includes every timed gesture frame and the outstanding batch counts.
 
 ## Remaining differences
 
