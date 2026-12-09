@@ -3,11 +3,17 @@
 
 void *mset_install_pinch(void *window, mset_pinch_fn pinch, void *user) {
     NSWindow *owner = (__bridge NSWindow *)window;
+    __block bool active = false;
     id monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskMagnify
         handler:^NSEvent *(NSEvent *event) {
             if (event.window != owner) return event;
             NSPoint p = [owner.contentView convertPoint:event.locationInWindow fromView:nil];
-            pinch(user, p.x, p.y, fmax(.01, 1 + event.magnification));
+            NSEventPhase phase = event.phase;
+            bool begin = !active || (phase & NSEventPhaseBegan);
+            bool end = phase == NSEventPhaseNone || (phase & (NSEventPhaseEnded | NSEventPhaseCancelled));
+            active = !end;
+            double factor = (phase & NSEventPhaseCancelled) ? 1 : fmax(.01, 1 + event.magnification);
+            pinch(user, p.x, p.y, factor, begin, end);
             return nil;
         }];
     return (__bridge_retained void *)monitor;

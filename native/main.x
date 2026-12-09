@@ -4,7 +4,7 @@ import "x2cui" with App, Ui;
 #include "workers.x"
 #include <stdio.h>
 #include <stdlib.h>
-#include "../wheel.x"
+#include "../canvas.x"
 #include "host.h"
 #include "time.x"
 
@@ -16,7 +16,8 @@ typedef struct Explorer {
   void *window;
   cui_texture texture;
   int texture_width, texture_height;
-  bool dragging, inside, keyboard_controls;
+  CanvasGesture gesture;
+  bool inside, keyboard_controls;
   cui_vec2 pointer, down;
   double last_click, last_camera_change, last_zoom_change, reveal, density;
   Navigation nav;
@@ -58,6 +59,7 @@ static bool _draw_frame(Explorer &e) {
     fprintf(stderr, "Could not allocate refinement workers.\n");
     return false;
   }
+  if (w != e.raster.camera.width || h != e.raster.camera.height) e.gesture.count = 0;
   unsigned generation = e.raster.generation;
   double scale = e.raster.camera.scale;
   if (!e.nav.frame(e.raster, w, h, *mandelbrot_footer_state(), e.ramp)) {
@@ -106,10 +108,7 @@ static void _draw_controls(Explorer &e, cui_vec2 size, double max_zoom) {
   double change = fmin(1, cui_delta_time(ui) / .16);
   e.reveal = show ? fmin(1, e.reveal + change) : fmax(0, e.reveal - change);
   footer_set_view(log(e.nav.zoom) / log(max_zoom), mset_is_fullscreen(e.window));
-  ui.box (dir: stack, width: fill, height: fill, pad: 0) {
-    ui.canvas("fractal", fill, fill, _paint, &e, 0);
-    footer_draw(ui, size, e.reveal, e.ramp);
-  }
+  viewer_canvas(ui, size, e.reveal, e.ramp, _paint, &e);
 }
 
 static bool _handle_controls(Explorer &e, unsigned events, double max_zoom) {
@@ -136,28 +135,24 @@ static bool _apply_palette(Explorer &e) {
   return true;
 }
 
-static bool _over_controls(Explorer &e) {
-  float x = e.pointer.x, y = e.pointer.y;
-  if (!e.density) return false;
-  return footer_over_info(x, y) || footer_over_panel(x, y) ||
-         y >= e.raster.camera.height / e.density - 22 - 34 * e.reveal;
+static void _begin_move(Explorer &e) {
+  e.nav.begin_move(e.raster.camera.width, e.raster.camera.height);
 }
 
-static void _zoom_at(Explorer &e, double factor) {
-  if (!e.raster.camera.width) return;
-  Camera c = e.nav.camera(e.raster.camera.width, e.raster.camera.height);
-  double x = e.pointer.x * e.density, y = e.pointer.y * e.density;
-  e.nav.move(c, x, y, x, y, factor);
+static void _apply_move(Explorer &e) {
+  PlotMove m = e.gesture.move;
+  e.nav.move_from_start(m.from.x, m.from.y, m.to.x, m.to.y, m.factor);
+  cui_request_redraw(e.ui);
 }
 
-static void _pinch_at(void *user, double x, double y, double factor) {
+static void _pinch_at(void *user, double x, double y, double factor, bool begin, bool end) {
   Explorer *e = user;
-  e.pointer = (cui_vec2){x, y};
-  e.inside = true;
-  if (e.density && !_over_controls(*e)) {
-    _zoom_at(*e, factor);
-    cui_request_redraw(e.ui);
-  }
+  if (begin) e.gesture.release(-1);
+  if (begin && !e.gesture.count &&
+      e.gesture.press(e.ui, -1, x, y, e.raster.camera.width, e.raster.camera.height, true))
+    _begin_move(*e);
+  if ((!end || factor != 1) && e.gesture.track(-1, x, y, factor)) _apply_move(*e);
+  if (end) e.gesture.release(-1);
 }
 
 static bool _viewer_input(Ui ui, const cui_input_event *ev, void *user) {
@@ -165,11 +160,7 @@ static bool _viewer_input(Ui ui, const cui_input_event *ev, void *user) {
   switch (ev.kind) {
   case CUI_INPUT_MOUSE_MOVE: {
     e.keyboard_controls = false;
-    if (e.dragging) {
-      Camera c = e.nav.camera(e.raster.camera.width, e.raster.camera.height);
-      e.nav.move(c, e.pointer.x * e.density, e.pointer.y * e.density,
-                 ev.position.x * e.density, ev.position.y * e.density, 1);
-    }
+    if (e.gesture.track(0, ev.position.x, ev.position.y, 1)) _apply_move(*e);
     e.pointer = ev.position;
     e.inside = true;
     break;
@@ -177,18 +168,22 @@ static bool _viewer_input(Ui ui, const cui_input_event *ev, void *user) {
   case CUI_INPUT_MOUSE_BUTTON:
     if (ev.button != CUI_MOUSE_LEFT) break;
     if (!ev.down) {
-      e.dragging = false;
+      if (e.gesture.release(0)) return true;
       break;
     }
-    if (e.inside && !_over_controls(*e)) {
-      if (footer_popup() & PALETTE_OPEN) footer_adjust(ACCEPT_PALETTE, 0);
+    if (e.inside && !e.gesture.count && e.gesture.press(ui, 0, e.pointer.x, e.pointer.y,
+        e.raster.camera.width, e.raster.camera.height, true)) {
+      _begin_move(*e);
       double now = Time.monotonic().total_seconds();
-      if (now - e.last_click < .35 &&
-          hypot(e.pointer.x - e.down.x, e.pointer.y - e.down.y) < 5)
-        _zoom_at(*e, 2);
+      if (now - e.last_click < .35 && hypot(e.pointer.x - e.down.x, e.pointer.y - e.down.y) < 5) {
+        PlotPoint p = e.gesture.origin;
+        e.nav.move_from_start(p.x, p.y, p.x, p.y, 2);
+        _begin_move(*e);
+      }
+      cui_request_redraw(ui);
       e.last_click = now;
       e.down = e.pointer;
-      e.dragging = true;
+      return true;
     }
     break;
   case CUI_INPUT_SCROLL: {
@@ -207,7 +202,7 @@ static bool _viewer_input(Ui ui, const cui_input_event *ev, void *user) {
     e.inside = false;
     break;
   case CUI_INPUT_FOCUS:
-    if (!ev.focused) e.dragging = false;
+    if (!ev.focused) e.gesture.count = 0;
     break;
   default:
     break;

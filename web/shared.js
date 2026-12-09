@@ -29,6 +29,7 @@ const software = bitmap ? new OffscreenCanvas(1, 1).getContext('2d', {alpha: fal
 const pool = [];
 let controls, colors, paintFrame = 0, inputPending = false, failed = false, completed = false;
 let inputFrame, wheelIdle = 0;
+let pinching = false;
 let pendingWorkers = 0, peakWorkers = 0, transfers = 0;
 const fade = params.get('fade') === '0' || matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : .5;
 const jobs = Number(core._view_jobs());
@@ -175,27 +176,17 @@ function resize() {
   const box = canvas.getBoundingClientRect(), ratio = Math.min(2, Math.max(1, devicePixelRatio));
   const w = Math.max(1, Math.round(box.width * ratio)), h = Math.max(1, Math.round(box.height * ratio));
   if (canvas.width === w && canvas.height === h && core._view_pixels()) return;
+  controls?.cancelGesture();
   canvas.width = w; canvas.height = h;
   if (bitmap) { software.canvas.width = w; software.canvas.height = h; }
   // Fit the raster to the new pixel grid without changing the shared camera coordinates.
   update(true);
 }
 
-const at = event => {
-  const box = canvas.getBoundingClientRect();
-  return {x: (event.clientX - box.left) * canvas.width / box.width,
-          y: (event.clientY - box.top) * canvas.height / box.height};
-};
-const pointers = new Map();
-let pointerStart;
-function gesture() {
-  const [a, b] = pointers.values();
-  return b ? {x: (a.x + b.x)/2, y: (a.y + b.y)/2, span: Math.hypot(a.x-b.x,a.y-b.y)} : a;
-}
 // Combine input arriving between refreshes into one full-resolution projection.
-function requestView() {
+function requestView(waitForFrame = false) {
   const tick = document.timeline.currentTime;
-  if (tick !== inputFrame) {
+  if (!waitForFrame && tick !== inputFrame) {
     inputFrame = tick;
     inputPending = false;
     update();
@@ -206,28 +197,15 @@ function requestView() {
     publish();
   }
 }
-function beginPointerGesture() {
-  if (!pointers.size) return;
-  pointerStart = gesture();
+function beginMove(contacts) {
+  pinching = contacts === 2;
   core._view_begin_move();
 }
-canvas.onpointerdown = event => {
-  if (event.button || pointers.size === 2) return;
-  canvas.setPointerCapture(event.pointerId);
-  pointers.set(event.pointerId, at(event));
-  beginPointerGesture();
-};
-canvas.onpointermove = event => {
-  if (!pointers.has(event.pointerId)) return;
-  const from = pointerStart;
-  pointers.set(event.pointerId, at(event));
-  const to = gesture();
-  core._view_move(from.x, from.y, to.x, to.y, from.span && to.span ? to.span / from.span : 1);
-  requestView();
-};
-canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = event => {
-  if (pointers.delete(event.pointerId)) beginPointerGesture();
-};
+function moveView(x, y, toX, toY, factor) {
+  core._view_move(x, y, toX, toY, factor);
+  // Chrome delivers each finger separately. Paint their combined camera once per refresh.
+  requestView(pinching);
+}
 function zoomView(x, y, octaves) {
   clearTimeout(wheelIdle);
   wheelIdle = setTimeout(() => {
@@ -284,7 +262,7 @@ paletteChanged(initialColors());
 resize();
 new ResizeObserver(resize).observe(canvas);
 window.onhashchange = () => location.reload();
-controls = await mountFooter(viewport, paletteChanged, fragment, zoomView);
+controls = await mountFooter(viewport, paletteChanged, fragment, zoomView, beginMove, moveView);
 if (window.frameElement) parent.postMessage({snapshotReady:true}, location.origin);
 if (params.has('test')) window.sharedViewer = {
   seek(x,y,z) { core._view_seek(x,y,z); update(); },

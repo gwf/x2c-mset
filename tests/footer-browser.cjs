@@ -91,6 +91,15 @@ async function probe(browser, origin, ratio) {
     assert.equal(await value(), beforeDrag);
     await dragPhase(0,-32);
     const accepted = await value();
+    // A dial keeps the drag when the pointer leaves the tray for the fractal.
+    const dialCamera = (await state()).camera;
+    const [dialX,dialY] = await point('phase');
+    await page.mouse.move(dialX,dialY); await page.mouse.down();
+    await page.mouse.move(dialX,dialY-120,{steps:6});
+    assert.notEqual(await value(),accepted);
+    await page.mouse.move(dialX,dialY,{steps:6}); await page.mouse.up();
+    assert.deepEqual((await state()).camera,dialCamera);
+    assert.equal(await value(),accepted);
     assert(accepted > fine);
     await page.keyboard.press('Shift+ArrowUp');
     assert.equal(await value(), accepted + 10);
@@ -256,14 +265,53 @@ async function pinch(browser, origin) {
     await page.waitForFunction(() => mandelbrotControls.bounds('next').w === 0);
     await page.goto(origin + '/still.html?test&fullscreen#view=-0.72,0.12,3&palette=0,0,12,1,100,100,100');
     await settled();
-    const cdp = await page.context().newCDPSession(page);
-    for (const [type,xs] of [['touchStart',[170,310]],['touchMove',[155,325]],
-                              ['touchMove',[145,335]],['touchEnd',[]]]) {
-      await cdp.send('Input.dispatchTouchEvent',{type,touchPoints:xs.map((x,id) => ({x,y:140,id}))});
-    }
+    const before = await page.evaluate(readView);
+    await page.mouse.move(120,110); await page.mouse.down();
+    await page.mouse.move(140,260,{steps:5});
+    const middle = (await page.evaluate(readView)).camera;
+    await page.mouse.move(140,315,{steps:5}); await settled();
+    const edge = (await page.evaluate(readView)).camera;
+    assert.ok(edge[1] > middle[1], 'A plot drag must continue through the footer');
+    await page.mouse.move(120,110,{steps:5}); await page.mouse.up(); await settled();
+    assert.equal((await page.evaluate(readView)).pixels,before.pixels,'Returning to the start restores the image');
+    // Losing DOM capture ends the drag even if the button stays down.
+    await page.evaluate(() => document.querySelector('canvas').addEventListener('gotpointercapture',
+      e => { window.capturedPointer = e.pointerId; }, {once:true}));
+    await page.mouse.down(); await page.mouse.move(140,130);
+    await page.evaluate(() => document.querySelector('canvas').releasePointerCapture(window.capturedPointer));
     await settled();
-    const {camera} = await page.evaluate(readView);
-    assert(camera[2] > 3, 'pinch must zoom in');
+    const released = (await page.evaluate(readView)).camera;
+    await page.mouse.move(170,180); await page.mouse.up(); await settled();
+    assert.deepEqual((await page.evaluate(readView)).camera,released);
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type,xs,y) => cdp.send('Input.dispatchTouchEvent',{
+      type,touchPoints:xs.map((x,id) => ({x,y,id}))
+    });
+    const start = await page.evaluate(readView);
+    // Each finger gets its own pointermove. The camera published for the frame
+    // must include both fingers, even when they cross the footer.
+    await page.evaluate(() => {
+      let previous;
+      window.pinchDispatches = [];
+      addEventListener('pointermove', e => {
+        if (e.pointerType === 'touch') previous = location.hash;
+      }, true);
+      addEventListener('pointermove', e => {
+        if (e.pointerType === 'touch') pinchDispatches.push(previous !== location.hash);
+      });
+    });
+    await touch('touchStart',[170,310],140);
+    await touch('touchMove',[155,325],220);
+    await touch('touchMove',[145,335],310);
+    await page.waitForFunction(z => Number(new URLSearchParams(location.hash.slice(1))
+      .get('view').split(',')[2]) > z, start.camera[2]);
+    await touch('touchMove',[170,310],140);
+    await touch('touchEnd',[]);
+    await settled();
+    const dispatches = await page.evaluate(() => window.pinchDispatches);
+    assert(dispatches.length >= 2, 'Chrome delivered moves from the two contacts');
+    assert(!dispatches.includes(true), 'Each contact must wait for the combined pinch frame');
+    assert.deepEqual(await page.evaluate(readView),start,'Reversing the pinch restores the starting view');
   } finally { await page.close(); }
 }
 

@@ -1,4 +1,6 @@
 // Check native scheduling against a single pass of the shared numerical kernel.
+import "x2cui" with Offscreen, Ui;
+#include "../canvas.x"
 #include "../native/palette.x"
 #include "../native/workers.x"
 #include "../navigation.x"
@@ -9,6 +11,29 @@ static void _require(bool condition, const char *message) {
   if (condition) return;
   fprintf(stderr, "native-render: %s\n", message);
   exit(1);
+}
+
+static void _check_canvas(ColorRamp &ramp) {
+  Offscreen screen = auto Offscreen.open(320, 240);
+  Ui ui = screen.ui();
+  ui.set_viewport(320, 240, 2);
+  for (int i = 0; i < 3; i++) {
+    screen.begin();
+    viewer_canvas(ui, (cui_vec2){320, 240}, 1, ramp, NULL, NULL);
+    screen.end();
+  }
+  CanvasGesture g = {0};
+  _require(!g.press(ui, 1, 2, 230, 640, 480, true), "toolbar padding started a plot drag");
+  _require(g.press(ui, 1, 80, 100, 640, 480, true), "plot press was lost");
+  _require(g.track(1, 95.5, 230, 1), "crossing the toolbar released the drag");
+  _require(g.move.from.x == 160 && g.move.to.x == 191 && g.move.to.y == 460, "drag anchor or density");
+  _require(g.press(ui, 2, 145.5, 230, 640, 480, false), "second contact lost over toolbar");
+  _require(!g.press(ui, 3, 150, 100, 640, 480, false), "third contact replaced a pinch contact");
+  _require(g.track(2, 195.5, 230, 1), "pinch move was lost");
+  _require(g.move.from.x == 241 && g.move.to.x == 291 && g.move.factor == 2, "pinch center or ratio");
+  _require(g.release(1) && g.track(2, 197.5, 232, 1), "surviving contact lost after first release");
+  _require(g.move.from.x == 391 && g.move.to.x == 395 && g.move.factor == 1, "pinch to pan jumped");
+  _require(g.release(2) && !g.track(2, 100, 100, 1), "released pointer moved the view");
 }
 
 static void _settle(Raster &r) {
@@ -543,6 +568,7 @@ int main(int argc, char **argv) {
                    .brightness = 100, .contrast = 100};
   ColorRamp ramp = {0};
   _require(ramp.generate(s), "could not generate palette");
+  _check_canvas(ramp);
   _check_workers(s, ramp);
   _check_deep_backdrop(s, ramp);
   _check_interrupted_preview(s, ramp);

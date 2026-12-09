@@ -3,7 +3,6 @@
 
 static Raster raster;
 static Navigation nav;
-static Camera pointer_origin;
 static MapSettings settings;
 static ColorRamp ramp;
 static IndexedPalette indexed;
@@ -39,9 +38,9 @@ int view_frame(int w, int h, bool resizing) {
   if (resizing) grid_center = (ViewPoint){nav.real, nav.imaginary, nav.zoom};
   return raster.set_view(camera, settings, ramp);
 }
-void view_begin_move(void) { pointer_origin = nav.camera(raster.camera.width, raster.camera.height); }
+void view_begin_move(void) { nav.begin_move(raster.camera.width, raster.camera.height); }
 void view_move(double x, double y, double to_x, double to_y, double factor) {
-  nav.move(pointer_origin, x, y, to_x, to_y, factor);
+  nav.move_from_start( x, y, to_x, to_y, factor);
 }
 void view_scroll(double x, double y, double octaves) {
   nav.scroll(raster.camera.width, raster.camera.height, x, y, octaves);

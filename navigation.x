@@ -7,6 +7,7 @@ typedef struct WheelAnchor {
 
 typedef struct Navigation {
   WheelAnchor wheel;
+  Camera gesture_origin;
   double real, imaginary, zoom;
   double deep_real, deep_imaginary, deep_zoom;
 } Navigation;
@@ -54,6 +55,14 @@ void Navigation.move(Navigation &e, const Camera &c, double from_x, double from_
   double anchor_x = (c.left + from_x) * c.scale, anchor_y = -(c.top + from_y) * c.scale;
   e.seek(anchor_x + (c.width * .5 - to_x) * scale, anchor_y - (c.height * .5 - to_y) * scale,
          fmin(DBL_MAX, home / scale));
+}
+
+void Navigation.begin_move(Navigation &e, int width, int height) {
+  e.gesture_origin = e.camera(width, height);
+}
+
+void Navigation.move_from_start(Navigation &e, double x, double y, double to_x, double to_y, double factor) {
+  e.move(e.gesture_origin, x, y, to_x, to_y, factor);
 }
 
 // Resolve all wheel steps at one pointer position against the same camera.

@@ -1,5 +1,5 @@
 // The browser writes its generated colors and stop positions into Wasm memory.
-#include "../wheel.x"
+#include "../canvas.x"
 
 static ColorRamp ramp;
 
@@ -8,7 +8,7 @@ float *footer_positions(void) => ramp.positions;
 void footer_set_ramp_count(int count) { ramp.count = count; }
 
 void footer_web_draw(Ui ui, float width, float height, float reveal) {
-  footer_draw(ui, (cui_vec2){width, height}, reveal, ramp);
+  viewer_canvas(ui, (cui_vec2){width, height}, reveal, ramp, NULL, NULL);
 }
 
 // The footer and fractal renderer use separate Wasm memories. Return the plot
@@ -45,3 +45,15 @@ const WheelZoom *footer_wheel(double x, double y, double dx, double dy, int mode
   if (!routed) cui_input_key(controls, 0, false, mods);
   return routed ? &plot : NULL;
 }
+
+static CanvasGesture gesture;
+
+int plot_press(int id, double x, double y, int w, int h, bool primary) =>
+  gesture.press(controls, id, x, y, w, h, primary) ? gesture.count : 0;
+
+const PlotMove *plot_track(int id, double x, double y) =>
+  gesture.track(id, x, y, 1) ? &gesture.move : NULL;
+
+// -1 for an unrelated pointer, otherwise the number of contacts still held.
+int plot_release(int id) => gesture.release(id) ? gesture.count : -1;
+void plot_cancel(void) { gesture.count = 0; }

@@ -30,7 +30,7 @@ const initialValues = sharedPalette ?? [defaultPalette.seed, defaultPalette.rota
 
 export function initialColors() { return initialValues.join(','); }
 
-export async function mountFooter(viewport, setPalette, viewFragment, zoomView) {
+export async function mountFooter(viewport, setPalette, viewFragment, zoomView, beginMove, moveView) {
   const byId = id => document.getElementById(id);
   const overlay = byId('controls-overlay'), canvas = viewport.querySelector('canvas');
   const elements = names.map(name => name === 'depth' ? viewport.querySelector('.zoom-slider') : byId(name));
@@ -220,12 +220,32 @@ export async function mountFooter(viewport, setPalette, viewFragment, zoomView) 
   const modifiers = e => Number(e.shiftKey) + 2*Number(e.ctrlKey) + 4*Number(e.altKey) + 8*Number(e.metaKey);
   function consume(e) { e.preventDefault(); e.stopImmediatePropagation(); }
   function handlePointer(e) {
-    if (!e.isPrimary || (e.type==='pointerdown' && e.button!==0)) return;
-    // A drag that started on the fractal belongs to its existing gesture handler.
-    if (pointer === undefined && e.buttons && e.type !== 'pointerdown') return;
-    if (pointer === undefined && (e.type==='pointerup' || e.type==='pointercancel')) return;
+    if (e.type === 'pointerdown' && e.button !== 0) return;
     rect = overlay.getBoundingClientRect();
     const x=e.clientX-rect.left, y=e.clientY-rect.top;
+    if (pointer === undefined) {
+      if (e.type === 'pointerdown' && e.target === canvas) {
+        const contacts = wasm._plot_press(e.pointerId,x,y,canvas.width,canvas.height,e.isPrimary);
+        if (contacts) {
+          canvas.setPointerCapture(e.pointerId);
+          beginMove(contacts);
+          if (popup) { draw(); schedule(); }
+          e.preventDefault();
+          return;
+        }
+      }
+      if (e.type === 'pointermove' && e.buttons) {
+        const command = wasm._plot_track(e.pointerId,x,y);
+        if (command) moveView(...new Float64Array(wasm.HEAPU8.buffer,Number(command),5));
+        return;
+      }
+      if (e.type === 'pointerup' || e.type === 'pointercancel' || e.type === 'lostpointercapture') {
+        const remaining = wasm._plot_release(e.pointerId);
+        if (remaining > 0) beginMove(remaining);
+        return;
+      }
+    }
+    if (!e.isPrimary) return;
     if (e.pointerType === 'mouse') {mouse = {x,y}; updateCursor();}
     const down=e.type==='pointerdown', move=e.type==='pointermove';
     const zone=y >= rect.height-(expanded ? 64 : 24);
@@ -251,8 +271,7 @@ export async function mountFooter(viewport, setPalette, viewFragment, zoomView) 
       byId('accept-palette').click();
       if (!zone) return;
     } else if (probeOutside) {
-      // CUI dismisses an open card on an outside press. Let that same
-      // press start a pan when it landed on the fractal.
+      // Give CUI an outside press so it can dismiss the open card.
       wasm._footer_pointer(x,y,1); draw();
       if (!popup) { wasm._footer_pointer(x,y,0); draw(); return; }
     }
@@ -269,7 +288,7 @@ export async function mountFooter(viewport, setPalette, viewFragment, zoomView) 
       overlay.setPointerCapture(pointer);
     }
     if (!probeOutside) {
-      const cancelled = e.type === 'pointercancel';
+      const cancelled = e.type === 'pointercancel' || e.type === 'lostpointercapture';
       wasm._footer_key(0,0,modifiers(e));
       wasm._footer_pointer(cancelled ? -1 : x,cancelled ? -1 : y,move ? -1 : Number(down));
       draw();
@@ -281,8 +300,9 @@ export async function mountFooter(viewport, setPalette, viewFragment, zoomView) 
       if (e.pointerType !== 'mouse') hide(2200);
     }
   }
-  for (const type of ['pointerdown','pointermove','pointerup','pointercancel'])
+  for (const type of ['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture'])
     viewport.addEventListener(type,handlePointer,true);
+  window.addEventListener('blur', () => wasm._plot_cancel());
   viewport.addEventListener('pointerleave', () => {
     if (pointer === undefined) {
       mouse = undefined;
@@ -361,5 +381,5 @@ export async function mountFooter(viewport, setPalette, viewFragment, zoomView) 
     bounds: name => bounds(names.indexOf(name)), reveal, frames: () => frames,
     rotate: degrees => {wasm._footer_adjust(rampId,degrees); draw();},
   };
-  return {refresh};
+  return {refresh, cancelGesture: wasm._plot_cancel};
 }
