@@ -92,6 +92,20 @@ check-footer-shots: footer-shots
 	  cmp "$$reference" "builds/footer-shots/$${reference##*/}" || exit 1; done
 
 APP := builds/mset.app/Contents
+VERSION ?= 0.2.0
+ifeq ($(shell uname -s),Linux)
+NATIVE_BIN := builds/mset
+PLATFORM_OBJ := builds/obj/native/linux.o
+JSC_CFLAGS := $(shell pkg-config --cflags javascriptcoregtk-4.1)
+HOST_LIBS := $(shell pkg-config --libs gio-2.0 javascriptcoregtk-4.1 x11)
+NOTICES := builds/licenses
+else
+NATIVE_BIN := $(APP)/MacOS/mset
+PLATFORM_OBJ := builds/obj/native/mac.o
+HOST_LIBS := -framework JavaScriptCore
+NOTICES := $(APP)/Resources/licenses
+endif
+HOST_OBJECTS := $(PLATFORM_OBJ) builds/obj/native/palette-host.o
 
 # Wasm rounds multiply and add separately in the orbit iteration.
 NATIVE_FLAGS := -O2 -Xcc -ffp-contract=off -I "$(NATIVE_CUI)" --c-include-dir "$(NATIVE_CUI)" --c-include-dir "$(CURDIR)/native"
@@ -99,20 +113,24 @@ RENDER_SOURCES := native/palette.x render.x $(SOURCES)
 NATIVE_SOURCES := native/workers.x navigation.x $(RENDER_SOURCES) footer.x footer-ui.x
 
 .PHONY: native run
-native: builds/mset $(APP)/Info.plist $(APP)/Resources/licenses/PALETTE-LICENSES.txt
+ifeq ($(shell uname -s),Linux)
+native: builds/mset $(NOTICES)/PALETTE-LICENSES.txt
+else
+native: builds/mset $(APP)/Info.plist $(NOTICES)/PALETTE-LICENSES.txt
 	@codesign --verify --strict builds/mset.app 2>/dev/null || codesign --force --sign - --timestamp=none builds/mset.app
 
 builds/mset: $(APP)/MacOS/mset
 	ln -sf mset.app/Contents/MacOS/mset "$@"
+endif
 
 run: native
-	"$(APP)/MacOS/mset"
+	MSET_VIEWER_URL="$${MSET_VIEWER_URL:-http://127.0.0.1:$(PORT)/}" "$(NATIVE_BIN)"
 
 $(APP)/Info.plist: native/Info.plist
 	mkdir -p "$(@D)"
 	cp "$<" "$@"
 
-$(APP)/Resources/licenses/PALETTE-LICENSES.txt: web/PALETTE-LICENSES.txt $(X2C_HOME)/packages/x2cui/BUNDLE.json
+$(NOTICES)/PALETTE-LICENSES.txt: web/PALETTE-LICENSES.txt $(X2C_HOME)/packages/x2cui/BUNDLE.json
 	mkdir -p "$(@D)/x2c" "$(@D)/x2cui"
 	cp "$(X2C_HOME)/licenses/"* "$(@D)/x2c/"
 	cp "$(X2C_HOME)/packages/x2cui/LICENSES/"* "$(@D)/x2cui/"
@@ -122,33 +140,48 @@ builds/obj/native/palette-script.inc: web/palettes.js
 	mkdir -p "$(@D)"
 	sed 's/^export //' "$<" | xxd -i > "$@"
 
-builds/obj/native/mac.o: native/mac.m native/mac.h builds/obj/native/palette-script.inc
+builds/obj/native/palette-host.o: native/palette-host.c native/host.h builds/obj/native/palette-script.inc
+	$(CC) -O2 -I builds/obj/native $(JSC_CFLAGS) -c "$<" -o "$@"
+
+builds/obj/native/linux.o: native/linux.c native/host.h
+	mkdir -p "$(@D)"
+	$(CC) -O2 -I "$(NATIVE_CUI)" $(shell pkg-config --cflags gio-2.0) -c "$<" -o "$@"
+
+builds/obj/native/mac.o: native/mac.m native/host.h
+	mkdir -p "$(@D)"
 	$(CC) -O2 -fobjc-arc -I builds/obj/native -c "$<" -o "$@"
 
-$(APP)/MacOS/mset: native/main.x $(NATIVE_SOURCES) native/mac.h builds/obj/native/mac.o Makefile
+$(NATIVE_BIN): native/main.x $(NATIVE_SOURCES) native/host.h $(HOST_OBJECTS) Makefile
 	mkdir -p "$(@D)"
 	"$(X2C)" build $(NATIVE_FLAGS) --build-dir builds/obj/native/app --output "$@" \
-	  native/main.x $(NATIVE_SOURCES) builds/obj/native/mac.o -framework JavaScriptCore
+	  native/main.x $(NATIVE_SOURCES) $(HOST_OBJECTS) $(HOST_LIBS)
 
 .PHONY: check-native
 check-native: builds/checks/native-render
 	"$<" builds/checks/native.rgba builds/checks/native-filtered.rgba builds/checks/home.rgba builds/checks/motion.rgba builds/checks/two-wheels.rgba builds/checks/dials.rgba
 
-builds/checks/native-render: tests/native-render.x native/workers.x navigation.x $(RENDER_SOURCES) builds/obj/native/mac.o Makefile
+builds/checks/native-render: tests/native-render.x native/workers.x navigation.x $(RENDER_SOURCES) $(HOST_OBJECTS) Makefile
 	mkdir -p "$(@D)"
 	"$(X2C)" build $(NATIVE_FLAGS) --build-dir builds/obj/native/check --output "$@" \
-	  tests/native-render.x native/workers.x navigation.x $(RENDER_SOURCES) builds/obj/native/mac.o -framework JavaScriptCore
+	  tests/native-render.x native/workers.x navigation.x $(RENDER_SOURCES) $(HOST_OBJECTS) $(HOST_LIBS)
 
 
-.PHONY: check dist web-dist
+.PHONY: check dist native-dist web-dist
 check: native web-build check-native check-footer-shots
 	node tests/viewer.cjs
 	node tests/shared-viewer.cjs
 
-dist: native web-dist
+dist: native-dist web-dist
+
+native-dist: native
+ifeq ($(shell uname -s),Linux)
+	sh tools/package-linux "$(VERSION)" "$(NOTICES)"
+else
 	mkdir -p builds/dist
 	ditto -c -k --keepParent builds/mset.app "builds/dist/mset-macos-$(shell uname -m).zip"
 
-web-dist: web-build $(APP)/Resources/licenses/PALETTE-LICENSES.txt
+endif
+
+web-dist: web-build $(NOTICES)/PALETTE-LICENSES.txt
 	mkdir -p builds/dist
-	python3 tools/package-web.py "$(STILL_OUTPUT)" "$(APP)/Resources/licenses" builds/dist/mset-web.zip $(WEB_FILES)
+	python3 tools/package-web.py "$(STILL_OUTPUT)" "$(NOTICES)" builds/dist/mset-web.zip $(WEB_FILES)

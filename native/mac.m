@@ -1,32 +1,5 @@
 #import <AppKit/AppKit.h>
-#import <JavaScriptCore/JavaScriptCore.h>
-#import "mac.h"
-
-// Compile the same palette generator into the executable that web workers import.
-static const unsigned char paletteScript[] = {
-#include "palette-script.inc"
-};
-
-bool mset_palette(unsigned seed, unsigned count, unsigned contrast,
-                  unsigned char *colors, float *positions) {
-    static JSContext *context;
-    if (!context) {
-        context = [JSContext new];
-        NSString *script = [[NSString alloc] initWithBytes:paletteScript
-                                                   length:sizeof paletteScript
-                                                 encoding:NSUTF8StringEncoding];
-        [context evaluateScript:script];
-    }
-    JSValue *palette = [context[@"paletteWithStops"] callWithArguments:@[@(seed), @(count), @(contrast)]];
-    if (context.exception || !palette.isObject || [palette[@"positions"][@"length"] toUInt32] != count)
-        return false;
-    for (unsigned i = 0; i < count; ++i) {
-        positions[i] = [palette[@"positions"][i] toDouble];
-        for (unsigned c = 0; c < 4; ++c)
-            colors[4*i+c] = [palette[@"colors"][4*i+c] toUInt32];
-    }
-    return true;
-}
+#import "host.h"
 
 void *mset_install_pinch(void *window, mset_pinch_fn pinch, void *user) {
     NSWindow *owner = (__bridge NSWindow *)window;
@@ -53,12 +26,12 @@ void mset_open_url(const char *url) {
 }
 
 static NSString *viewURL(const char *fragment, BOOL embedded) {
-    NSString *base = NSProcessInfo.processInfo.environment[@"MSET_VIEWER_URL"] ?: @"http://127.0.0.1:4416/";
+    NSString *base = NSProcessInfo.processInfo.environment[@"MSET_VIEWER_URL"] ?: @"https://flake.org/apps/mset/";
     NSURL *page = [NSURL URLWithString:(embedded ? @"still.html" : @"./") relativeToURL:[NSURL URLWithString:base]];
     return [NSString stringWithFormat:@"%@%@#%s", page.absoluteString, embedded ? @"" : @"?full", fragment];
 }
 
-void mset_copy_view(const char *fragment, bool embed) {
+void mset_copy_view(void *ui, const char *fragment, bool embed) {
     NSString *text = viewURL(fragment, embed);
     if (embed) {
         text = [text stringByReplacingOccurrencesOfString:@"&" withString:@"&amp;"];

@@ -1,5 +1,5 @@
 #include "../palettes.x"
-#include "mac.h"
+#include "host.h"
 
 bool ColorRamp.generate(ColorRamp &c, const MapSettings &s) {
   if (s.stops < 2 || s.stops > MAX_STOPS) return false;

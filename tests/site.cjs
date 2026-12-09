@@ -43,6 +43,11 @@ async function run() {
     assert.equal((await landing.goto(root.href)).status(),200);
     assert.equal(await landing.locator('h1').innerText(),'mset');
     assert.equal(await landing.locator('#guide h3').count(),3);
+    for (const file of ['mset-macos-arm64.zip','mset-linux-amd64.deb']) {
+      const download = landing.locator(`nav.downloads a[download][href="https://flake.org/downloads/mset/${file}"]`);
+      assert(await download.isVisible(), file);
+      assert((await download.boundingBox()).y < (await landing.locator('#viewer').boundingBox()).y);
+    }
     const frame = await (await landing.locator('#viewer').elementHandle()).contentFrame();
     await settled(frame);
     assert.match(frame.url(), /#view=-0\.5,0,1&palette=/);
@@ -83,6 +88,7 @@ async function run() {
     assert.equal(new URL(fresh.url()).hash,state);
     assert.equal(await image(full),expected,'shared link pixels');
     assert(await fresh.locator('#back-view').isVisible());
+    assert(await fresh.locator('nav.downloads').isHidden());
     const originalDocument = await full.evaluateHandle(() => document);
     for (const exit of ['button','escape']) {
       const before = new URL(full.url()).hash;

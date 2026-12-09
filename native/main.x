@@ -5,7 +5,7 @@ import "x2cui" with App, Ui;
 #include <stdio.h>
 #include <stdlib.h>
 #include "../footer-ui.x"
-#include "mac.h"
+#include "host.h"
 #include "time.x"
 
 typedef struct Explorer {
@@ -23,7 +23,8 @@ typedef struct Explorer {
 } Explorer;
 
 int main(void) {
-  App app = auto App.open(title: "mset", width: 768, height: 512, min_width: 320, min_height: 240);
+  App app = auto App.open(title: "mset", width: 768, height: 512, min_width: 320, min_height: 240,
+                          hidden: getenv("CUI_SCREENSHOT") != NULL);
   app.set_title_visible(false);
   Ui ui = app.ui();
   ui.set_theme(CUI_THEME_DARK);
@@ -224,8 +225,8 @@ static void _share(Explorer &e, unsigned events) {
   snprintf(fragment, sizeof fragment, "view=%.17g,%.17g,%.17g&palette=%u,%u,%u,%u,%u,%u,%u",
            e.nav.zoom == 1 ? -.5 : e.nav.real, e.nav.zoom == 1 ? 0 : e.nav.imaginary, e.nav.zoom, s.seed, s.rotation, s.stops, s.cycles, s.saturation,
            s.contrast, s.brightness);
-  if (events & (1u << COPY_LINK)) mset_copy_view(fragment, false);
-  if (events & (1u << COPY_EMBED)) mset_copy_view(fragment, true);
+  if (events & (1u << COPY_LINK)) mset_copy_view(e.ui, fragment, false);
+  if (events & (1u << COPY_EMBED)) mset_copy_view(e.ui, fragment, true);
   if (events & (1u << POST_VIEW))
     mset_post(e.window, fragment, e.raster.shown(), e.raster.camera.width, e.raster.camera.height);
   if (events & (1u << DOWNLOAD_IMAGE))

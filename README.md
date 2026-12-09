@@ -1,6 +1,8 @@
 # mset
 
-Explore the Mandelbrot set in a native macOS window or a browser. Each viewer opens at the full set, centered on (−0.5, 0) at 1×. Drag to pan, scroll or pinch to zoom, and use the footer to change the palette. The info card lets you copy a view link, copy an iframe, save the visible fractal as a PNG, or prepare a social post.
+Explore the Mandelbrot set on macOS, on Linux, or in a browser. Each viewer opens at the full set, centered on (−0.5, 0) at 1×. Drag to pan, scroll or pinch to zoom, and use the footer to change the palette. The info card lets you copy a view link, copy an iframe, save the visible fractal as a PNG, or prepare a social post.
+
+**Download mset** · [Mac (Apple Silicon ZIP)](https://flake.org/downloads/mset/mset-macos-arm64.zip) · [Linux (Ubuntu 24.04 x86-64 DEB)](https://flake.org/downloads/mset/mset-linux-amd64.deb)
 
 [![Mandelbrot set in the mset viewer](docs/viewer.png)](https://flake.org/apps/mset/)
 
@@ -8,10 +10,9 @@ Explore the Mandelbrot set in a native macOS window or a browser. Each viewer op
 
 ## Run a download
 
-Download the native app or the static web viewer from the [private releases](https://github.com/gwf/x2c-mset/releases).
-
-- **macOS.** Unzip the native download and open `mset.app`. The executable inside the bundle is named `mset`. The app is ad hoc signed.
-- **Browser.** Unzip `mset-web.zip`. From the extracted `mset-web` folder, run `python3 serve.py --open`. This starts a local server and opens one tab. Press Control-C to stop it.
+- **Mac.** Unzip the download and open `mset.app`. This Apple Silicon build requires macOS 27.2 or later and is ad hoc signed. It has no Apple notarization. If macOS blocks the first launch, use System Settings → Privacy & Security → Open Anyway.
+- **Linux.** On Ubuntu 24.04 x86-64, run `sudo apt install ./mset-linux-amd64.deb` to install the app and its dependencies. Start **mset** from the app menu or run `mset` in a terminal. The viewer uses X11 and can run under XWayland. Drag to pan and scroll to zoom.
+- **Browser.** To run the web package locally, unzip `mset-web.zip` and run `python3 serve.py --open` in the extracted directory.
 
 ## Run from source
 
@@ -20,15 +21,17 @@ With the toolchain installed, run either command from the repository root.
 | Command | Result |
 | --- | --- |
 | `make web` | Build the Wasm viewer, start the loopback server on port 4416, and open one tab in the default browser. |
-| `make run` | Build and launch the native x2cui application on macOS. |
+| `make run` | Build and launch the native x2cui application. |
 
-`make native` builds `builds/mset.app` and the command-line entry point `builds/mset`. Native refinement uses up to two sampling batches while the camera moves. After 50 ms without a camera change, it can use one batch per available logical core.
+On macOS, `make native` builds `builds/mset.app` and the command-line entry point `builds/mset`. Native refinement uses up to two sampling batches while the camera moves. After 50 ms without a camera change, it can use one batch per available logical core.
 
 `make web-build` writes the static viewer to `builds/viewer/`. Serve this directory over HTTP. Its index opens the landing page. Open `still-embed.html` for the resizable viewer. Native and Wasm use the same x2c renderer for sampling, refinement, and palette arithmetic. Chrome caches settled palette indices on the GPU for brightness and saturation changes. Open `?full` for the full-page view. Back to mset or Escape returns to the guide with the current camera and palette. The viewer uses WebAssembly Memory64, Web Workers, and WebGL 2. We test with Chrome.
 
+On Linux, `make native` builds `builds/mset` and `make native-dist` produces the installable Debian package.
+
 ### Share a view
 
-A copied link or iframe carries the camera coordinates, magnification, and palette settings. The web viewer uses its current URL. The native app uses `http://127.0.0.1:4416/` by default. Local links work on the same machine while the server is running.
+A copied link or iframe carries the camera coordinates, magnification, and palette settings. The web viewer uses its current URL. Downloaded native apps share through `https://flake.org/apps/mset/`. When launched with `make run`, the native app shares through the local server. Local links work on the same machine while the server is running.
 
 To use a different port, run `make web PORT=4500`. Then launch native with `MSET_VIEWER_URL=http://127.0.0.1:4500/ make run`. To share native views through the public viewer, launch with `MSET_VIEWER_URL=https://flake.org/apps/mset/ make run`. PNG export works offline in the native app.
 
@@ -43,6 +46,8 @@ tools/build-toolchain "$PWD/builds/toolchain"
 export X2C_HOME="$PWD/builds/toolchain"
 make web
 ```
+
+For a native-only Ubuntu 24.04 build, install `build-essential clang cmake git curl python3 pkg-config xxd libgl-dev libx11-dev libjavascriptcoregtk-4.1-dev`. Run `tools/build-toolchain "$PWD/builds/toolchain" --native-only`, set `X2C_HOME` to that directory, and run `make native-dist`.
 
 The setup script builds x2c and both x2cui targets from x2c revision `dc79240c51daa27ecd445f3e06abdd2cde8562e6`. The x2cui dependency manifest pins CUI at `532c9c23fcbc`. Use a new destination directory for each install. No sibling source checkout is required.
 
@@ -62,4 +67,4 @@ The checks exercise native sampling after interrupted pans, deep zoom, native/Wa
 
 ### Publish the hosted viewer
 
-Run `tools/stage-site <release-tag> /path/to/gwf.github.io` to stage the tagged release under `apps/mset/` in the flake.org checkout. Review and commit that directory, then push the site commit. After GitHub Pages deploys, run `node tests/site.cjs https://flake.org/apps/mset/` to verify the public viewer, shared views, embeds, and PNG export.
+Build `make native-dist` from the release tag on both platforms. Gather both packages in one directory. Run `tools/stage-site <release-tag> /path/to/gwf.github.io --downloads <package-directory>` to stage the viewer under `apps/mset/` and the native packages under `downloads/mset/`. Review and publish both directories together. After GitHub Pages deploys, run `node tests/site.cjs https://flake.org/apps/mset/` to verify the public viewer, shared views, embeds, and PNG export.

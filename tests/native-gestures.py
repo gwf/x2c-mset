@@ -80,7 +80,8 @@ with tempfile.TemporaryDirectory(prefix="mset-gesture-") as temp:
         timing = measure.replace("START_INPUT", "test_inputs(viewer.window, mode);")
         timing = timing.replace("INPUT_FINISHED", "test_inputs_finished()")
         source = source.replace(loop, setup + loop).replace(draw, draw + timing)
-        with (tree / "native/mac.h").open("a") as header:
+        header_path = tree / ("native/host.h" if (tree / "native/host.h").exists() else "native/mac.h")
+        with header_path.open("a") as header:
             header.write("\nvoid test_inputs(void *window, int mode);\nint test_inputs_finished(void);\n")
         with (tree / "native/mac.m").open("a") as mac:
             mac.write("\n" + (root / "tests/native-gestures.m.in").read_text())

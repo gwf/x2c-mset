@@ -1,5 +1,5 @@
-#ifndef MSET_MAC_H
-#define MSET_MAC_H
+#ifndef MSET_HOST_H
+#define MSET_HOST_H
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -11,7 +11,7 @@ void mset_remove_pinch(void *monitor);
 void mset_fullscreen(void *window);
 bool mset_is_fullscreen(void *window);
 void mset_open_url(const char *url);
-void mset_copy_view(const char *fragment, bool embed);
+void mset_copy_view(void *ui, const char *fragment, bool embed);
 void mset_save_image(const void *pixels, int width, int height);
 void mset_post(void *window, const char *fragment, const void *pixels, int width, int height);
 void *mset_submit(void (*run)(void *), void *batch);

@@ -17,6 +17,10 @@
       <h1 id="title">mset</h1>
       <p>An interactive Mandelbrot explorer.<br>Follow the boundary to see finer detail.</p>
     </div>
+    <nav class="downloads" aria-label="Download the native app">
+      <a href="https://flake.org/downloads/mset/mset-macos-arm64.zip" download><strong>Download for Mac</strong><span>Apple Silicon · macOS 27.2+ · ZIP</span></a>
+      <a href="https://flake.org/downloads/mset/mset-linux-amd64.deb" download><strong>Download for Linux</strong><span>Ubuntu 24.04 · x86-64 · DEB</span></a>
+    </nav>
     <div id="stage" data-viewer-fullscreen>
       <iframe id="viewer" data-preserve-view title="Interactive Mandelbrot explorer" allow="fullscreen; clipboard-write; web-share" allowfullscreen></iframe>
       <button type="button" id="back-view" aria-keyshortcuts="Escape"><span aria-hidden="true">←</span> Back to mset</button>
@@ -39,6 +43,11 @@
       <section><h3>Change the colors</h3><p>Move to the viewer’s lower edge, or tap it, to show the controls. Try the palette arrows, drag the color strip, or open the dials to adjust the details.</p></section>
       <section><h3>Keep a view</h3><p>Open About <span aria-hidden="true">ⓘ</span> in the viewer to copy a link or download a PNG. Copy embed gives you an interactive iframe with your current view and palette.</p></section>
     </div>
+    <details class="install">
+      <summary>Install the native app</summary>
+      <p><strong>Mac.</strong> Unzip the download and open mset.app. The Apple Silicon build is ad hoc signed. Apple has not notarized it. If macOS blocks the first launch, use System Settings → Privacy &amp; Security → Open Anyway.</p>
+      <p><strong>Linux.</strong> On Ubuntu 24.04 x86-64, run <code>sudo apt install ./mset-linux-amd64.deb</code> in your download directory. Start mset from the app menu or terminal in an X11 or XWayland session.</p>
+    </details>
   </section>
 </main>
 <footer class="wrap"><p>Made by <a href="/">GWF</a> with <a href="https://x2c-lang.dev/">x2c</a>.</p></footer>
