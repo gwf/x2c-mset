@@ -2,9 +2,9 @@
 
 Explore the Mandelbrot set in a native macOS window or a browser. Each viewer opens at the full set, centered on (−0.5, 0) at 1×. Drag to pan, scroll or pinch to zoom, and use the footer to change the palette. The info card lets you copy a view link, copy an iframe, save the visible fractal as a PNG, or prepare a social post.
 
-[![Mandelbrot set in the mset viewer](docs/viewer.png)](#run-from-source)
+[![Mandelbrot set in the mset viewer](docs/viewer.png)](https://flake.org/apps/mset/)
 
-Run `make web` to explore the image. Choose **About → Copy embed** to put the interactive viewer on a site that supports iframes.
+[Open the live viewer and quick guide](https://flake.org/apps/mset/). Choose **Copy embed** below the viewer to put the current view and palette on another website. Choose **About → Copy link** inside the viewer to share a full-page view.
 
 ## Run a download
 
@@ -30,7 +30,7 @@ With the toolchain installed, run either command from the repository root.
 
 A copied link or iframe carries the camera coordinates, magnification, and palette settings. The web viewer uses its current URL. The native app uses `http://127.0.0.1:4416/` by default. Local links work on the same machine while the server is running.
 
-To use a different port, run `make web PORT=4500`. Then launch native with `MSET_VIEWER_URL=http://127.0.0.1:4500/ make run`. For links other people can open, serve the same static files over HTTPS and set `MSET_VIEWER_URL` to that directory URL, including its trailing slash. PNG export works offline in the native app.
+To use a different port, run `make web PORT=4500`. Then launch native with `MSET_VIEWER_URL=http://127.0.0.1:4500/ make run`. To share native views through the public viewer, launch with `MSET_VIEWER_URL=https://flake.org/apps/mset/ make run`. PNG export works offline in the native app.
 
 ### Install the build tools
 
@@ -60,6 +60,10 @@ The checks exercise native sampling after interrupted pans, deep zoom, native/Wa
 
 `make dist` writes the macOS app and static web ZIPs to `builds/dist/`. Each includes third-party notices. `make serve` runs the source build without opening a browser.
 
+### Publish the hosted viewer
+
+Run `tools/stage-site v0.1.0 /path/to/gwf.github.io` to stage the tagged release under `apps/mset/` in the flake.org checkout. For a new release, use its tag. Review and commit that directory, then push the site commit. After GitHub Pages deploys, run `node tests/site.cjs https://flake.org/apps/mset/` to verify the public viewer, shared views, embeds, and PNG export.
+
 ## Baseline
 
-Tag `mset-baseline` preserves the exact `mandelbrot/` tree from [gwf/x2c-ux at ba2033a](https://github.com/gwf/x2c-ux/commit/ba2033afa973201c8d0aad7d5026ea9478dc95cf), including its historical experiment notes and benchmarks. The project license will be selected before public release.
+Tag `mset-baseline` preserves the exact `mandelbrot/` tree from [gwf/x2c-ux at ba2033a](https://github.com/gwf/x2c-ux/commit/ba2033afa973201c8d0aad7d5026ea9478dc95cf), including its historical experiment notes and benchmarks. The source repository is private. The project license decision is deferred until a public source release.
