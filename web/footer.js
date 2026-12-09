@@ -30,7 +30,7 @@ const initialValues = sharedPalette ?? [defaultPalette.seed, defaultPalette.rota
 
 export function initialColors() { return initialValues.join(','); }
 
-export async function mountFooter(viewport, setPalette, viewFragment) {
+export async function mountFooter(viewport, setPalette, viewFragment, zoomView) {
   const byId = id => document.getElementById(id);
   const overlay = byId('controls-overlay'), canvas = viewport.querySelector('canvas');
   const elements = names.map(name => name === 'depth' ? viewport.querySelector('.zoom-slider') : byId(name));
@@ -295,16 +295,15 @@ export async function mountFooter(viewport, setPalette, viewFragment) {
   });
   viewport.addEventListener('wheel', e => {
     const r=overlay.getBoundingClientRect(), x=e.clientX-r.left, y=e.clientY-r.top;
-    const name = controlAt(x,y);
-    if (!name && !(popup && wasm._footer_over_panel(x,y))) return;
-    // CUI scrolls 44 logical pixels per wheel unit.
-    const unit = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 :
-      e.deltaMode === WheelEvent.DOM_DELTA_PAGE ? r.height : 1;
-    consume(e);
-    wasm._footer_key(0,0,modifiers(e));
-    wasm._footer_pointer(x,y,-1);
-    wasm._footer_scroll(-e.deltaX*unit/44,-e.deltaY*unit/44);
-    draw();
+    e.preventDefault();
+    const command = wasm._footer_wheel(x,y,e.deltaX,e.deltaY,e.deltaMode,modifiers(e),canvas.width,canvas.height);
+    if (command) {
+      const [px,py,octaves] = new Float64Array(wasm.HEAPU8.buffer, Number(command), 3);
+      zoomView(px,py,octaves);
+    } else {
+      e.stopImmediatePropagation();
+      draw();
+    }
   }, {capture:true,passive:false});
   for (const type of ['keydown','keyup']) viewport.addEventListener(type,e => {
     if (e.key === 'Escape' ? !popup : e.target !== overlay) return;

@@ -114,6 +114,8 @@ async function probe(browser, origin, ratio) {
       const gap = centers[2][0]-centers[1][0];
       assert.equal(centers[i][0]-centers[i-1][0],gap + (i === 3 ? 5 : 0));
     }
+    const zoom = () => frame.locator('.zoom-slider').inputValue();
+    const dialZoom = await zoom();
     for (const name of dials.filter(name => name !== 'phase')) {
       const old = await frame.locator('#'+name).inputValue();
       await page.mouse.move(...await point(name));
@@ -129,7 +131,14 @@ async function probe(browser, origin, ratio) {
     assert.equal(await frame.locator('#knobs').isHidden(),false);
     await click('phase'); await page.mouse.wheel(0,-100);
     await frame.waitForFunction(v => +document.getElementById('phase').value > v,accepted);
+    assert.equal(await zoom(),dialZoom,'Focused and unfocused dials leave the camera in place');
     await click('cancel-palette');
+    await page.mouse.move(400,canvas.y+canvas.height-3);
+    const [arrowX,arrowY] = await point('next');
+    await page.mouse.move(arrowX,arrowY); await page.mouse.wheel(0,-100);
+    await page.mouse.move(canvas.x+2,arrowY); await page.mouse.wheel(0,-100);
+    await frame.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await zoom(),dialZoom,'The palette arrow and the toolbar padding protect the fractal');
     assert.equal(await value(),accepted);
     assert.equal(await frame.locator('#knobs').isHidden(),true);
     await click('tray'); await dragPhase(0,14); await page.keyboard.press('Escape');

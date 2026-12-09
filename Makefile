@@ -63,16 +63,16 @@ $(STILL_OUTPUT)/render.wasm: $(WEB_RENDER_SOURCES) Makefile web/wasm-cc $(WASM_R
 	  -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web,worker -sEXPORTED_FUNCTIONS=$(WEB_RENDER_EXPORTS) \
 	  -sEXPORTED_RUNTIME_METHODS=HEAPU8 -o "$(STILL_OUTPUT)/render.js"
 
-FOOTER_UI_EXPORTS := _footer_init,_footer_frame,_footer_pointer,_footer_key,_footer_mirror_focus,_footer_scroll,_footer_leave,_footer_focus,_footer_set_ramp_count,_footer_colors,_footer_positions,_footer_set_view,_footer_adjust,_footer_depth,_footer_popup,_footer_over_panel,_footer_over_info,_footer_bounds,_footer_events,_footer_post_notice,_mandelbrot_footer_state,_mandelbrot_footer_step
+FOOTER_UI_EXPORTS := _footer_init,_footer_frame,_footer_pointer,_footer_key,_footer_mirror_focus,_footer_wheel,_footer_leave,_footer_focus,_footer_set_ramp_count,_footer_colors,_footer_positions,_footer_set_view,_footer_adjust,_footer_depth,_footer_popup,_footer_over_panel,_footer_over_info,_footer_bounds,_footer_events,_footer_post_notice,_mandelbrot_footer_state,_mandelbrot_footer_step
 ifeq ($(wildcard $(STILL_OUTPUT)/footer-ui.js),)
 $(STILL_OUTPUT)/footer-ui.wasm: force-link
 endif
-$(STILL_OUTPUT)/footer-ui.wasm: web/footer-bridge.x footer-ui.x footer.x palettes.x $(PRESET) web/footer-host.c web/wasm-cc Makefile $(WASM_RUNTIME) $(X2C) $(WASM_PACKAGES)/x2cui/wasm/lib/libx2cui.a $(WASM_PACKAGES)/x2cui/wasm/lib/libcui.a
+$(STILL_OUTPUT)/footer-ui.wasm: web/footer-bridge.x wheel.x footer-ui.x footer.x palettes.x $(PRESET) web/footer-host.c web/wasm-cc Makefile $(WASM_RUNTIME) $(X2C) $(WASM_PACKAGES)/x2cui/wasm/lib/libx2cui.a $(WASM_PACKAGES)/x2cui/wasm/lib/libcui.a
 	mkdir -p "$(STILL_OUTPUT)" "builds/obj/wasm/footer-ui"
 	"$(X2C)" build --kind static-library -O2 \
 	  --package-dir "$(WASM_PACKAGES)" --cc "$(WASM_CC)" --ar emar --meta-cc cc \
 	  -I "$(WASM_CUI_INCLUDE)" --c-include-dir "$(WASM_CUI_INCLUDE)" \
-	  --build-dir "builds/obj/wasm/footer-ui" --output "builds/obj/wasm/libfooter-ui.a" web/footer-bridge.x footer-ui.x footer.x palettes.x $(PRESET)
+	  --build-dir "builds/obj/wasm/footer-ui" --output "builds/obj/wasm/libfooter-ui.a" web/footer-bridge.x wheel.x footer-ui.x footer.x palettes.x $(PRESET)
 	"$(WASM_CC)" -O2 --no-entry -I "$(WASM_CUI_INCLUDE)" web/footer-host.c "builds/obj/wasm/libfooter-ui.a" \
 	  "$(WASM_PACKAGES)/x2cui/wasm/lib/libx2cui.a" "$(WASM_PACKAGES)/x2cui/wasm/lib/libcui.a" "$(WASM_RUNTIME)" \
 	  -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web -sMAX_WEBGL_VERSION=2 \
@@ -111,7 +111,7 @@ HOST_OBJECTS := $(PLATFORM_OBJ) builds/obj/native/palette-host.o
 # Wasm rounds multiply and add separately in the orbit iteration.
 NATIVE_FLAGS := -O2 -Xcc -ffp-contract=off -I "$(NATIVE_CUI)" --c-include-dir "$(NATIVE_CUI)" --c-include-dir "$(CURDIR)/native"
 RENDER_SOURCES := native/palette.x render.x $(SOURCES)
-NATIVE_SOURCES := native/workers.x navigation.x $(RENDER_SOURCES) footer.x footer-ui.x
+NATIVE_SOURCES := native/workers.x navigation.x $(RENDER_SOURCES) wheel.x footer.x footer-ui.x
 
 .PHONY: native run
 ifeq ($(shell uname -s),Linux)

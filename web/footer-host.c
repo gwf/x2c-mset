@@ -8,6 +8,8 @@ static cui_gl_renderer *renderer;
 static cui_ctx *controls;
 extern void footer_web_draw(cui_ctx *ui, float width, float height, float reveal);
 
+extern void footer_bind_wheel(cui_ctx *ui);
+
 int footer_init(void) {
     EmscriptenWebGLContextAttributes attrs;
     emscripten_webgl_init_context_attributes(&attrs);
@@ -22,7 +24,9 @@ int footer_init(void) {
     renderer = cui_gl_create(emscripten_webgl_get_proc_address);
     if (!renderer) return 0;
     controls = cui_create(&(cui_ctx_desc){.renderer = cui_gl_iface(renderer), .theme = CUI_THEME_DARK});
-    return controls != NULL;
+    if (!controls) return 0;
+    footer_bind_wheel(controls);
+    return 1;
 }
 float footer_frame(float w, float h, float ratio, float dt, float reveal, int reduced_motion) {
     cui_set_viewport(controls, w, h, ratio);
@@ -40,6 +44,5 @@ void footer_pointer(float x,float y,int button) {
     if (button>=0) cui_input_mouse_button(controls,CUI_MOUSE_LEFT,button!=0);
 }
 void footer_key(int key, int down, int mods) { cui_input_key(controls,key,down,mods); }
-void footer_scroll(float x,float y) { cui_input_scroll(controls,x,y); }
 void footer_leave(void) { cui_input_mouse_leave(controls); }
 void footer_focus(int active) { cui_input_focus(controls,active); }

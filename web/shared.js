@@ -228,18 +228,15 @@ canvas.onpointermove = event => {
 canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = event => {
   if (pointers.delete(event.pointerId)) beginPointerGesture();
 };
-canvas.onwheel = event => {
-  event.preventDefault();
-  const p = at(event);
+function zoomView(x, y, octaves) {
   clearTimeout(wheelIdle);
   wheelIdle = setTimeout(() => {
     wheelIdle = 0;
     if (projecting) update();
     else { syncLink(); dispatch(); }
   }, 50);
-  const units = event.deltaMode === 1 ? 1/3 : event.deltaMode === 2 ? 80 : .01;
   applyAdjustment();
-  core._view_scroll(p.x, p.y, Math.log2(1.2) * Math.max(-240, Math.min(240, -event.deltaY * units)));
+  core._view_scroll(x, y, octaves);
   if (projector?.draw(ctx, fade, newPass)) {
     projecting = true;
     newPass = false;
@@ -249,7 +246,7 @@ canvas.onwheel = event => {
     controls?.refresh();
     dispatch();
   } else requestView();
-};
+}
 slider.oninput = () => { core._view_depth(slider.valueAsNumber); update(); };
 // The embedding page owns the viewer frame, including its resize control.
 const fullscreenTarget = window.frameElement?.closest('[data-viewer-fullscreen]') ?? viewport;
@@ -287,7 +284,7 @@ paletteChanged(initialColors());
 resize();
 new ResizeObserver(resize).observe(canvas);
 window.onhashchange = () => location.reload();
-controls = await mountFooter(viewport, paletteChanged, fragment);
+controls = await mountFooter(viewport, paletteChanged, fragment, zoomView);
 if (window.frameElement) parent.postMessage({snapshotReady:true}, location.origin);
 if (params.has('test')) window.sharedViewer = {
   seek(x,y,z) { core._view_seek(x,y,z); update(); },

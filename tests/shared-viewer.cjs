@@ -156,6 +156,22 @@ async function main() {
     assert.equal(await digest(page), zoomed);
     assert.equal((await stats()).points, 0);
 
+    // Equal and opposite ticks at different anchors restore the zoom and move the center.
+    // Aggregate either the deltas or the pointer positions and the center stays put.
+    await page.evaluate(() => {
+      const canvas = document.querySelector('canvas');
+      for (const [clientX,deltaY] of [[60,-100],[240,100]])
+        canvas.dispatchEvent(new WheelEvent('wheel', {clientX,clientY:90,deltaY,cancelable:true}));
+    });
+    await page.waitForFunction(before => location.hash !== before, anchor);
+    await done();
+    const camera = hash => new URLSearchParams(hash.slice(1)).get('view').split(',').map(Number);
+    const [oldReal,oldImaginary,oldZoom] = camera(anchor);
+    const [real,imaginary,zoom] = camera(await page.evaluate(() => location.hash));
+    assert.ok(real < oldReal, 'Wheel input must preserve both pointer positions in order');
+    assert.ok(Math.abs(zoom / oldZoom - 1) < 1e-12);
+    assert.ok(Math.abs(imaginary - oldImaginary) <= 3 / (240 * zoom));
+
     assert.equal(await page.locator('#home').count(), 0);
     const slider = page.locator('.zoom-slider');
     await slider.evaluate(el => { el.value = 0; el.dispatchEvent(new Event('input')); });

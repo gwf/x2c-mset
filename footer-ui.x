@@ -377,7 +377,7 @@ static void _info_card(Ui ui, float width, float height) {
 }
 
 static void _toolbar(Ui ui, float width, float reveal, ColorRamp &ramp) {
-  ui.column (width: fill, bg: CUI_RGBA(0x0e0f12e6), pad_x: 6) {
+  ui.column (id: "toolbar", width: fill, bg: CUI_RGBA(0x0e0f12e6), pad_x: 6) {
     // Each dial gets 62 points for its label. Allow four points between
     // columns, 30 for the actions and ten points of padding at each edge.
     bool compact = width < 463;

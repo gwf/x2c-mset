@@ -4,7 +4,7 @@ import "x2cui" with App, Ui;
 #include "workers.x"
 #include <stdio.h>
 #include <stdlib.h>
-#include "../footer-ui.x"
+#include "../wheel.x"
 #include "host.h"
 #include "time.x"
 
@@ -191,13 +191,15 @@ static bool _viewer_input(Ui ui, const cui_input_event *ev, void *user) {
       e.dragging = true;
     }
     break;
-  case CUI_INPUT_SCROLL:
-    if (e.inside && e.raster.camera.width && !_over_controls(*e)) {
-      e.nav.scroll(e.raster.camera.width, e.raster.camera.height, e.pointer.x * e.density,
-                   e.pointer.y * e.density, fmax(-4, fmin(4, ev.delta.y * .25)));
+  case CUI_INPUT_SCROLL: {
+    WheelZoom zoom;
+    Camera c = e.raster.camera;
+    if (e.inside && zoom.route(ui, c.width, c.height, fmax(-4, fmin(4, ev.delta.y * .25)))) {
+      e.nav.scroll(c.width, c.height, zoom.x, zoom.y, zoom.octaves);
       return true;
     }
     break;
+  }
   case CUI_INPUT_KEY:
     if (ev.down && ev.key == CUI_KEY_TAB) e.keyboard_controls = true;
     break;
