@@ -9,7 +9,7 @@ const {chromium} = require('playwright');
 
 const output = path.resolve('builds/viewer');
 const prefix = '/demos/mset/';
-const types = {'.js':'text/javascript','.html':'text/html','.wasm':'application/wasm','.json':'application/json'};
+const types = {'.css':'text/css','.js':'text/javascript','.html':'text/html','.wasm':'application/wasm','.json':'application/json'};
 const server = createServer(async (request, response) => {
   const url = new URL(request.url, 'http://localhost');
   if (url.pathname===prefix+'host.html') {
@@ -63,7 +63,7 @@ async function pixelHash(frame) {
     });
     const page = await ctx.newPage();
     // Open the embed without a fragment. Odd dimensions exercise half-pixel grid rounding.
-    await page.goto(root+'?test');
+    await page.goto(root+'still-embed.html?test');
     const home = page.frames().find(frame => frame.parentFrame());
     await home.waitForFunction(() => window.mandelbrotControls);
     await page.locator('iframe').evaluate(frame => {frame.style.width = '323px'; frame.style.height = '243px';});
@@ -96,15 +96,16 @@ async function pixelHash(frame) {
     await page.locator('#info').press('Enter');
     await page.locator('#copy-link').press('Enter');
     const link = await page.evaluate(() => window.copied);
-    assert(new URL(link).pathname.endsWith(prefix+'still.html'));
-    assert(link.includes('?page#view=') && link.endsWith('&palette=42,90,6,4,100,100,100'));
+    assert.equal(new URL(link).pathname,prefix);
+    assert(link.includes('?full#view=') && link.endsWith('&palette=42,90,6,4,100,100,100'));
     await page.locator('#copy-embed').press('Enter');
     const embed = await page.evaluate(() => window.copied);
     // Reopen in new storage at the same canvas size, including a cross-origin embed.
     const reopened = await browser.newPage({viewport});
     await reopened.goto(link);
-    await ready(reopened);
-    assert.equal(await pixelHash(reopened),expected);
+    const full = await (await reopened.locator('#viewer').elementHandle()).contentFrame();
+    await ready(full);
+    assert.equal(await pixelHash(full),expected);
     await reopened.goto(root.replace('127.0.0.1','localhost')+'host.html');
     await reopened.setContent('<style>body{margin:0}iframe{width:320px;height:240px}</style>'+embed);
     const frame = reopened.frames().find(f => f.parentFrame());

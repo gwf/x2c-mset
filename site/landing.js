@@ -1,29 +1,66 @@
 import {embedMarkup, viewerURL} from './share.js';
 
 const frame = document.getElementById('viewer');
-const stage = document.getElementById('stage');
 const openView = document.getElementById('open-view');
 const status = document.getElementById('status');
+const back = document.getElementById('back-view');
 let fragment = location.hash.startsWith('#view=') ? location.hash : '';
-frame.src = viewerURL(fragment);
+let expanded = new URLSearchParams(location.search).has('full');
+document.documentElement.classList.toggle('full-view', expanded);
 openView.href = viewerURL(fragment, true);
 
+function currentView() {
+  return frame.contentWindow.location.hash || fragment;
+}
+
+function setMode(full) {
+  expanded = full;
+  fragment = currentView();
+  document.documentElement.classList.toggle('full-view', full);
+  const url = new URL(location.href);
+  url.search = full ? 'full' : '';
+  url.hash = fragment;
+  history.replaceState(null, '', url);
+  if (full) back.focus({preventScroll:true});
+  else {
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    document.getElementById('guide-title').focus();
+  }
+}
+
+function escape(event) {
+  if (expanded && event.key === 'Escape' && !event.defaultPrevented && !event.repeat) {
+    event.preventDefault();
+    setMode(false);
+  }
+}
+document.addEventListener('keydown', escape);
+// Keyboard events stay inside an iframe. Listen after the viewer's popup handlers.
+frame.addEventListener('load', () => frame.contentDocument.addEventListener('keydown', escape));
+frame.src = viewerURL(fragment);
+window.addEventListener('hashchange', event => {
+  const hash = new URL(event.newURL).hash;
+  if (hash.startsWith('#view=') && hash !== currentView()) {
+    fragment = hash;
+    frame.contentWindow.location.replace(viewerURL(hash));
+  }
+});
 window.addEventListener('message', event => {
   if (event.source !== frame.contentWindow || event.origin !== location.origin ||
       typeof event.data?.view !== 'string' || !event.data.view.startsWith('#view=')) return;
-  fragment = event.data.view;
+  fragment = currentView();
   openView.href = viewerURL(fragment, true);
+  if (expanded || location.hash.startsWith('#view=')) history.replaceState(null, '', fragment);
 });
-openView.addEventListener('click', async event => {
-  if (!document.fullscreenEnabled || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+openView.addEventListener('click', event => {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
-  try { await stage.requestFullscreen(); }
-  catch { location.assign(openView.href); }
+  setMode(true);
 });
+back.addEventListener('click', () => setMode(false));
 document.getElementById('embed').addEventListener('click', async () => {
   // Read at click time as a wheel update can precede delivery of its message.
-  const current = frame.contentWindow.location.hash || fragment;
-  const markup = embedMarkup(current);
+  const markup = embedMarkup(currentView());
   try {
     await navigator.clipboard.writeText(markup);
     document.getElementById('copy-fallback').hidden = true;

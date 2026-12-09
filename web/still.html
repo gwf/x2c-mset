@@ -2,6 +2,10 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<script>
+  // Previously shared full-page links carried the camera and palette in the fragment.
+  if (window === window.top && location.search === '?page') location.replace('./?full' + location.hash);
+</script>
 <title>mset · Mandelbrot explorer</title>
 <style>
   :root { color-scheme: dark; background: #101112; color: #e3e4e5; font: 14px/1.4 system-ui, sans-serif; }

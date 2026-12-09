@@ -123,12 +123,12 @@ for (let i = 0; i < Math.min(6, navigator.hardwareConcurrency || 1); i++) {
   worker.onerror = fail;
 }
 
-function update() {
+function update(preserveCenter = false) {
   if (failed) return;
   applyAdjustment();
   projector?.reset();
   projecting = newPass = false;
-  if (!core._view_frame(canvas.width, canvas.height))
+  if (!core._view_frame(canvas.width, canvas.height, preserveCenter))
     return fail(new Error('Could not allocate the view.'));
   completed = false;
   slider.value = core._view_slider();
@@ -177,7 +177,8 @@ function resize() {
   if (canvas.width === w && canvas.height === h && core._view_pixels()) return;
   canvas.width = w; canvas.height = h;
   if (bitmap) { software.canvas.width = w; software.canvas.height = h; }
-  update();
+  // Switching between the guide and its full-page view resizes this canvas.
+  update(Boolean(window.frameElement?.hasAttribute('data-preserve-view')));
 }
 
 const at = event => {

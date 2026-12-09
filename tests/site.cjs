@@ -68,7 +68,7 @@ async function run() {
     await frame.locator('#info').press('Enter');
     await frame.locator('#copy-link').press('Enter');
     const link = await copied();
-    assert.equal(link,new URL('still.html?page'+state,root).href);
+    assert.equal(link,new URL('?full'+state,root).href);
     await frame.locator('#copy-embed').press('Enter');
     assert.equal(await copied(),markup);
     const pending = landing.waitForEvent('download');
@@ -78,9 +78,60 @@ async function run() {
 
     const fresh = await browser.newPage({viewport});
     assert.equal((await fresh.goto(link)).status(),200);
-    await settled(fresh);
+    const full = await (await fresh.locator('#viewer').elementHandle()).contentFrame();
+    await settled(full);
     assert.equal(new URL(fresh.url()).hash,state);
-    assert.equal(await image(fresh),expected,'shared link pixels');
+    assert.equal(await image(full),expected,'shared link pixels');
+    assert(await fresh.locator('#back-view').isVisible());
+    const originalDocument = await full.evaluateHandle(() => document);
+    for (const exit of ['button','escape']) {
+      const before = new URL(full.url()).hash;
+      await fresh.mouse.move(viewport.width/2, viewport.height/2);
+      await fresh.mouse.wheel(0,-120);
+      await full.waitForFunction(old => location.hash.split('&')[0] !== old.split('&')[0],before);
+      await full.locator('#next').press('Enter');
+      await full.waitForFunction(old => location.hash.split('&')[1] !== old.split('&')[1],before);
+      const changed = new URL(full.url()).hash;
+      if (exit === 'button') await fresh.locator('#back-view').click();
+      else {
+        await full.locator('#tray').press('Enter');
+        await full.waitForFunction(() => !document.querySelector('#knobs').hidden);
+        await full.locator('canvas').first().press('Escape');
+        await full.waitForFunction(() => document.querySelector('#knobs').hidden);
+        assert(await fresh.locator('#back-view').isVisible(), 'first Escape closes the dials');
+        await full.locator('canvas').first().press('Escape');
+      }
+      await fresh.waitForFunction(() => document.activeElement.id === 'guide-title');
+      assert.equal(new URL(fresh.url()).search,'');
+      assert.equal(new URL(fresh.url()).hash,changed);
+      assert.equal(new URL(full.url()).hash,changed);
+      assert(await originalDocument.evaluate(previous => previous === document), 'same viewer document');
+      await fresh.locator('#open-view').click();
+      assert.equal(new URL(fresh.url()).hash,changed);
+    }
+    // Open on a different size display. The raster must fit its new pixel grid
+    // without replacing the shared coordinates when the guide reappears.
+    await fresh.setViewportSize({width:390,height:844});
+    await fresh.goto(link);
+    const phone = await (await fresh.locator('#viewer').elementHandle()).contentFrame();
+    await phone.waitForFunction(hash => location.hash === hash,state);
+    await settled(phone);
+    assert.equal(await phone.evaluate(() => innerWidth),390);
+    assert.equal(await phone.evaluate(() => innerHeight),844);
+    assert.equal(new URL(phone.url()).hash,state);
+    await fresh.locator('#back-view').click();
+    await fresh.waitForFunction(() => document.activeElement.id === 'guide-title');
+    await phone.waitForFunction(() => innerWidth < 390);
+    assert.equal(new URL(phone.url()).hash,state);
+    await fresh.setViewportSize(viewport);
+    await fresh.goto(new URL('still.html?page'+state,root).href);
+    await fresh.waitForURL(link);
+    const legacy = await (await fresh.locator('#viewer').elementHandle()).contentFrame();
+    await settled(legacy);
+    assert.equal(await image(legacy),expected,'old link pixels');
+    await fresh.locator('#back-view').press('Escape');
+    await fresh.waitForFunction(() => document.activeElement.id === 'guide-title');
+    assert.equal(new URL(fresh.url()).hash,state);
     embed = '<!doctype html><style>body{margin:0}iframe{width:100vw;height:100vh}</style>'+markup;
     await new Promise(resolve => host.listen(0,'127.0.0.1',resolve));
     await fresh.goto('http://127.0.0.1:'+host.address().port);
@@ -94,8 +145,8 @@ async function run() {
     await fresh.close();
 
     await landing.locator('#open-view').click();
-    await landing.waitForFunction(() => document.fullscreenElement?.id === 'stage');
-    await landing.evaluate(() => document.exitFullscreen());
+    assert(await landing.locator('#back-view').isVisible());
+    await landing.locator('#back-view').click();
     await landing.reload();
     const overview = await (await landing.locator('#viewer').elementHandle()).contentFrame();
     await settled(overview);
@@ -107,7 +158,7 @@ async function run() {
       if (process.env.MSET_SCREENSHOTS) await landing.screenshot({path:process.env.MSET_SCREENSHOTS+'/'+width+'.png',fullPage:true});
     }
     assert.deepEqual(errors,[]);
-    console.log('Verified '+root.href+' — restored camera and palette, identical share/iframe/PNG pixels '+expected+', interactive cross-origin embed, full screen, and responsive guide.');
+    console.log('Verified '+root.href+' — restored camera and palette, identical share/iframe/PNG pixels '+expected+', interactive cross-origin embed, legacy links, Back to mset, Escape, and responsive guide.');
   } finally {
     host.close();
     await browser.close();

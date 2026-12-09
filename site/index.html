@@ -18,13 +18,14 @@
       <p>An interactive Mandelbrot explorer.<br>Follow the boundary to see finer detail.</p>
     </div>
     <div id="stage" data-viewer-fullscreen>
-      <iframe id="viewer" title="Interactive Mandelbrot explorer" allow="fullscreen; clipboard-write; web-share" allowfullscreen></iframe>
+      <iframe id="viewer" data-preserve-view title="Interactive Mandelbrot explorer" allow="fullscreen; clipboard-write; web-share" allowfullscreen></iframe>
+      <button type="button" id="back-view" aria-keyshortcuts="Escape"><span aria-hidden="true">←</span> Back to mset</button>
       <noscript>This explorer requires JavaScript and WebAssembly.</noscript>
     </div>
     <div class="tools">
       <p>Drag to pan <span aria-hidden="true">·</span> Scroll or pinch to zoom</p>
       <div class="actions">
-        <a id="open-view" href="still.html?page"><span aria-hidden="true">⛶</span> Full screen</a>
+        <a id="open-view" href="?full"><span aria-hidden="true">⛶</span> Full screen</a>
         <button id="embed" type="button"><span aria-hidden="true">&lt;/&gt;</span> Copy embed</button>
       </div>
     </div>
@@ -32,7 +33,7 @@
     <div role="status" id="status"></div>
   </section>
   <section id="guide" aria-labelledby="guide-title">
-    <h2 id="guide-title">Quick guide</h2>
+    <h2 id="guide-title" tabindex="-1">Quick guide</h2>
     <div class="guide-grid">
       <section><h3>Find a boundary</h3><p>Point at the edge of the black region and scroll up to zoom in. Drag to follow a filament. Pause to let the fine detail fill in.</p></section>
       <section><h3>Change the colors</h3><p>Move to the viewer’s lower edge, or tap it, to show the controls. Try the palette arrows, drag the color strip, or open the dials to adjust the details.</p></section>

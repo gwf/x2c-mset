@@ -14,8 +14,20 @@ void view_seek(double real, double imaginary, double zoom) {
   if (!nav.zoom) nav = home_navigation();
   nav.seek(real, imaginary, zoom);
 }
-int view_frame(int w, int h) {
+int view_frame(int w, int h, bool preserve_center) {
   if (!nav.zoom) nav = home_navigation();
+  if (preserve_center) {
+    // A resize needs a new pixel grid. Keep the shared coordinates so changing
+    // the viewport and changing it back cannot accumulate rounding error.
+    Navigation layout = nav;
+    Camera camera = layout.camera(w, h);
+    if (nav.zoom > nav.deep_zoom) {
+      nav.deep_real = nav.real;
+      nav.deep_imaginary = nav.imaginary;
+      nav.deep_zoom = nav.zoom;
+    }
+    return raster.set_view(camera, settings, ramp);
+  }
   return nav.frame(raster, w, h, settings, ramp);
 }
 void view_begin_move(void) { pointer_origin = nav.camera(raster.camera.width, raster.camera.height); }

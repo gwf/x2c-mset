@@ -307,7 +307,7 @@ export async function mountFooter(viewport, setPalette, viewFragment) {
     draw();
   }, {capture:true,passive:false});
   for (const type of ['keydown','keyup']) viewport.addEventListener(type,e => {
-    if (e.target !== overlay && !(popup && e.key==='Escape')) return;
+    if (e.key === 'Escape' ? !popup : e.target !== overlay) return;
     const key=keys.indexOf(e.key);
     if (key<=0 || e.key==='Tab') return;
     consume(e);

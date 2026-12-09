@@ -3,7 +3,6 @@
 import argparse
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -17,11 +16,9 @@ def stage(source, destination):
             path = Path(item).relative_to('mset-web')
             if path.parts[0] == 'licenses':
                 notices.extend([str(path), archive.read(item).decode('utf-8'), ''])
-            elif path.name not in {'index.html', 'serve.py', 'shared.html', 'still-embed.html'}:
+            elif path.name not in {'serve.py', 'shared.html', 'still-embed.html'}:
                 (destination / path).write_bytes(archive.read(item))
         (destination / 'notices.txt').write_text('\n'.join(notices))
-    for name in ['index.html', 'landing.css', 'landing.js']:
-        shutil.copyfile(source / 'site' / name, destination / name)
 
 
 if __name__ == '__main__':

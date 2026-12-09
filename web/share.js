@@ -1,7 +1,7 @@
 // Use an absolute URL so the copied iframe also works on another site.
 export function viewerURL(fragment, fullPage = false) {
-  const url = new URL('still.html', import.meta.url);
-  if (fullPage) url.search = 'page';
+  const url = new URL(fullPage ? './' : 'still.html', import.meta.url);
+  if (fullPage) url.search = 'full';
   url.hash = fragment;
   return url.href;
 }

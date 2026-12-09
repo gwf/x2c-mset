@@ -17,7 +17,8 @@ X2C := $(X2C_HOME)/bin/x2c
 PRESET := builds/palette-defaults.x
 SOURCES := mandelbrot.x palettes.x $(PRESET)
 ASSETS := default-palette.json still-embed.html still.html shared.js shared-worker.js project.js footer.js share.js palettes.js PALETTE-LICENSES.txt
-WEB_FILES := $(ASSETS) index.html shared.html footer-ui.js footer-ui.wasm render.js render.wasm
+SITE_FILES := index.html landing.css landing.js
+WEB_FILES := $(ASSETS) $(SITE_FILES) shared.html footer-ui.js footer-ui.wasm render.js render.wasm
 
 .PHONY: build web web-build serve force-link
 force-link:
@@ -27,10 +28,10 @@ $(PRESET): web/default-palette.json tools/palette-constants.py
 	python3 tools/palette-constants.py "$<" "$@"
 
 build: native web-build
-web-build: $(addprefix $(STILL_OUTPUT)/,$(ASSETS)) $(STILL_OUTPUT)/index.html $(STILL_OUTPUT)/footer-ui.wasm $(STILL_OUTPUT)/render.wasm $(STILL_OUTPUT)/shared.html
+web-build: $(addprefix $(STILL_OUTPUT)/,$(ASSETS) $(SITE_FILES)) $(STILL_OUTPUT)/footer-ui.wasm $(STILL_OUTPUT)/render.wasm $(STILL_OUTPUT)/shared.html
 
 web: web-build
-	python3 tools/serve.py --port "$(PORT)" --open "$(STILL_OUTPUT)"
+	python3 tools/serve.py --port "$(PORT)" --open --page still-embed.html "$(STILL_OUTPUT)"
 
 serve: web-build
 	python3 tools/serve.py --port "$(PORT)" "$(STILL_OUTPUT)"
@@ -39,9 +40,9 @@ $(addprefix $(STILL_OUTPUT)/,$(ASSETS)): $(STILL_OUTPUT)/%: web/%
 	mkdir -p "$(STILL_OUTPUT)"
 	cp "$<" "$@"
 
-$(STILL_OUTPUT)/index.html: web/still-embed.html
+$(addprefix $(STILL_OUTPUT)/,$(SITE_FILES)): $(STILL_OUTPUT)/%: site/%
 	mkdir -p "$(STILL_OUTPUT)"
-	cp web/still-embed.html "$@"
+	cp "$<" "$@"
 
 WEB_RENDER_SOURCES := web/render-bridge.x navigation.x render.x $(SOURCES)
 WEB_RENDER_EXPORTS := _view_motion_opacity,_view_take_margin,_view_publication,_view_layer_data,_view_project_layers,_view_cache_layers,_view_origin_layer,_view_phases,_view_seek,_view_frame,_view_begin_move,_view_move,_view_scroll,_view_depth,_view_zoom,_view_real,_view_imaginary,_view_slider,_view_colors,_view_positions,_view_palette,_view_adjust,_view_apply_adjustment,_view_color_keys,_view_color_table,_view_table_rows,_view_pixels,_view_present,_view_fading,_view_step,_view_covered,_view_preview_ready,_view_points,_view_jobs,_view_take,_view_run,_view_accept

@@ -37,3 +37,13 @@ footer { border-top:1px solid var(--rule); padding:20px 0 28px; font-size:.83rem
   .tools { gap:0 16px }
   .guide-grid { grid-template-columns:1fr; gap:16px }
 }
+
+#back-view { display:none }
+.full-view #stage { position:fixed; inset:0; z-index:1; height:auto; border:0 }
+.full-view :is(.masthead,.intro,.tools,#copy-fallback,#status,#guide,footer) { display:none }
+.full-view #back-view {
+  display:block; position:absolute; top:12px; left:12px; padding:8px 12px;
+  border:1px solid var(--rule); border-radius:5px; background:var(--paper);
+  color:var(--ink); cursor:pointer; font:inherit; font-size:.85rem
+}
+.full-view #back-view:hover { color:var(--accent) }
