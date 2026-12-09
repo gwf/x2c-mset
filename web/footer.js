@@ -85,7 +85,8 @@ export async function mountFooter(viewport, setPalette, viewFragment, pageName =
   // full-page viewer. Any page that frames still.html shows it in embedded mode.
   function shareText(name) {
     const hash = viewFragment();
-    const page = new URL(pageName + '?page', location.href);
+    const page = new URL(pageName, location.href);
+    page.search += (page.search ? '&' : '?') + 'page';
     page.hash = hash;
     if (name === 'copy-link') return page.href;
     const frame = new URL(pageName, page);

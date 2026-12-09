@@ -58,21 +58,21 @@ $(STILL_OUTPUT)/sampler.wasm: $(SOURCES) Makefile web/wasm-cc $(WASM_RUNTIME) $(
 	  -sEXPORTED_RUNTIME_METHODS=HEAPF32,HEAPF64,HEAPU8 -o "$(STILL_OUTPUT)/sampler.js"
 
 SPIKE_SOURCES := web/render-bridge.x navigation.x render.x $(SOURCES)
-SPIKE_EXPORTS := _view_seek,_view_frame,_view_move,_view_scroll,_view_home,_view_depth,_view_zoom,_view_real,_view_imaginary,_view_slider,_view_at_home,_view_flying,_view_colors,_view_positions,_view_palette,_view_pixels,_view_present,_view_fading,_view_step,_view_covered,_view_preview_ready,_view_points,_view_jobs,_view_take,_view_run,_view_accept
+SPIKE_EXPORTS := _view_motion_opacity,_view_take_margin,_view_new_margin,_view_layer_data,_view_project_layers,_view_cache_layers,_view_origin_layer,_view_phases,_view_seek,_view_frame,_view_move,_view_scroll,_view_home,_view_depth,_view_zoom,_view_real,_view_imaginary,_view_slider,_view_at_home,_view_flying,_view_colors,_view_positions,_view_palette,_view_pixels,_view_present,_view_fading,_view_step,_view_covered,_view_preview_ready,_view_points,_view_jobs,_view_take,_view_run,_view_accept
 .PHONY: spike spike-web check-spike
 spike-web: spike
-	python3 tools/serve.py --port "$(PORT)" --open --page "shared.html?page" "$(STILL_OUTPUT)"
+	python3 tools/serve.py --port "$(PORT)" --open --page "shared.html?page&layers" "$(STILL_OUTPUT)"
 
 check-spike: spike check-native
 	node tests/shared-viewer.cjs
 
-spike: web-build $(STILL_OUTPUT)/shared.html $(STILL_OUTPUT)/shared.js $(STILL_OUTPUT)/shared-worker.js $(STILL_OUTPUT)/render.wasm
+spike: web-build $(STILL_OUTPUT)/project.js $(STILL_OUTPUT)/shared.html $(STILL_OUTPUT)/shared.js $(STILL_OUTPUT)/shared-worker.js $(STILL_OUTPUT)/render.wasm
 
 $(STILL_OUTPUT)/shared.html: web/still.html
 	mkdir -p "$(@D)"
 	sed 's/still.js?preview=8/shared.js/' "$<" > "$@"
 
-$(STILL_OUTPUT)/shared.js $(STILL_OUTPUT)/shared-worker.js: $(STILL_OUTPUT)/%: web/%
+$(STILL_OUTPUT)/project.js $(STILL_OUTPUT)/shared.js $(STILL_OUTPUT)/shared-worker.js: $(STILL_OUTPUT)/%: web/%
 	mkdir -p "$(@D)"
 	cp "$<" "$@"
 

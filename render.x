@@ -305,6 +305,7 @@ typedef struct Raster {
   SampleImage surroundings, pending_surroundings;
   int surround_cursor, surround_received;
   unsigned surround_generation;
+  bool motion_surroundings;
   SampleImage backdrop, margin, detail_margin, pending_margin;
   int margin_cursor, margin_received;
   MapSettings settings;
@@ -500,6 +501,28 @@ static void _reduction_phases(ReductionKernel *table, double width, double smoot
   }
 }
 
+static double _projection_smoothing(double width, bool dense, bool temporal) {
+  double t = dense ? fmin(1, fabs(1-width) / (temporal ? .25 : .20)) : 0;
+  return t*t*(3-2*t);
+}
+
+// Two rows of RGBA coefficients for the two separable texture passes.
+// Column 256 includes the last fraction before the next source pixel.
+float *projection_phases(double width, bool dense, bool six) {
+  static float weights[2][257][4];
+  double smoothing = _projection_smoothing(width, dense, true);
+  ReductionKernel table[129];
+  if (six) _reduction_phases(table, width, smoothing);
+  for (int p = 0; p <= 256; p++) {
+    Taps t = _taps(2 + p / 256., width, 8, smoothing);
+    for (int k = 0; k < 6; k++) {
+      int w = (t.a == k ? t.wa : 0) + (t.b == k ? 256 - t.wa - t.wc : 0) + (t.c == k ? t.wc : 0);
+      weights[k / 4][p][k % 4] = six ? table[(p+1) / 2].weight[k] / 64.f : w / 256.f;
+    }
+  }
+  return &weights[0][0][0];
+}
+
 typedef struct ReductionColumn {
   int first;
   int16_t weights[3][8];
@@ -653,8 +676,11 @@ static bool _aligned(const Camera &a, const Camera &b) =>
 
 // Zero is an exact destination sample. Other sources compete by the distance
 // between their original samples, including small differences between zoom ticks.
+double Camera.sample_spacing(const Camera &src, const Camera &view, int step) =>
+  step == 1 && _aligned(view, src) ? 0 : step * src.scale;
+
 static double _sample_size(const Camera &view, const SampleImage &image) =>
-  image.step == 1 && _aligned(view, image.camera) ? 0 : image.step * image.camera.scale;
+  image.camera.sample_spacing(view, image.step);
 
 // Keep the per-pixel plane at one byte. During an aligned pan the only new
 // spacings are powers of two on the same grid. A scale change starts a new table.
@@ -716,8 +742,7 @@ static Bounds _project_rect(const Camera &c, cui_color *pixels, SampleImage &ima
     // The motion fade also suppresses flicker, so use less spatial smoothing
     // during that transition. Coarse previews still interpolate linearly.
     bool temporal = target && target->motion.overlap.right > target->motion.overlap.x;
-    double deviation = step == 1 ? fmin(1, fabs(1 - width) / (temporal ? .25 : .20)) : 0;
-    double smoothing = deviation * deviation * (3 - 2 * deviation);
+    double smoothing = _projection_smoothing(width, step == 1, temporal);
     if (temporal && step == 1 && !image.sparse && colors == image.colors && width > 1 && width < 2 &&
         _reduce_rows(pixels+at, target->spacing+at, c.width, spacing, target->sample_sizes, fresh, colors,
                      cols, rows, right-left, bottom-top, x0+left*ratio, y0+top*ratio, width, smoothing)) return painted;
@@ -850,16 +875,15 @@ static void _paint_layers(const Camera &view, cui_color *pixels, Raster *target,
   }
 }
 
-static void _compose(Raster &r, const Camera &view, Raster *target, Bounds clip, bool fresh) {
-  if (clip.x >= clip.right || clip.y >= clip.bottom) return;
-  SampleImage *layers[9 + MAX_PREVIEWS] = {&r.backdrop, &r.surroundings, &r.margin, &r.detail_margin,
-                                          &r.history[2], &r.history[1], &r.history[0]};
+int Raster.source_layers(Raster &r, const Camera &view, SampleImage **layers, SampleImage *origin) {
+  SampleImage *base[] = {&r.backdrop, &r.surroundings, &r.margin, &r.detail_margin,
+                         &r.history[2], &r.history[1], &r.history[0]};
+  memcpy(layers, base, sizeof base);
   int count = 7;
   for (int i = r.preview_count - 1; i >= 0; i--) layers[count++] = &r.previews[i];
-  SampleImage origin = {r.camera, 1, r.samples, r.pixels};
-  if (!target) {
+  if (origin) {
     layers[count++] = &r.flight.current;
-    if (!r.step && r.pixels) layers[count++] = &origin;
+    if (!r.step && r.pixels) layers[count++] = origin;
   }
   // Sort by world-space sample size. The last entry has first claim on the clip.
   for (int i = 1; i < count; i++) {
@@ -871,6 +895,14 @@ static void _compose(Raster &r, const Camera &view, Raster *target, Bounds clip,
     }
     layers[j] = layer;
   }
+  return count;
+}
+
+static void _compose(Raster &r, const Camera &view, Raster *target, Bounds clip, bool fresh) {
+  if (clip.x >= clip.right || clip.y >= clip.bottom) return;
+  SampleImage *layers[9 + MAX_PREVIEWS];
+  SampleImage origin = {r.camera, 1, r.samples, r.pixels};
+  int count = r.source_layers(view, layers, target ? NULL : &origin);
   _paint_layers(view, target ? r.pixels : r.display, target, layers, count, clip, fresh);
 }
 
@@ -1020,6 +1052,7 @@ bool Raster.set_view(Raster &r, Camera view, const MapSettings &s, const ColorRa
   next.surround_cursor = r.surround_cursor;
   next.surround_received = r.surround_received;
   next.surround_generation = r.surround_generation;
+  next.motion_surroundings = r.motion_surroundings;
   next.detail_margin = r.detail_margin; r.detail_margin = (SampleImage){0};
   next.margin = r.margin; r.margin = (SampleImage){0};
   next.backdrop = r.backdrop;
@@ -1251,6 +1284,12 @@ static void _align_motion(MotionFade &m, const Camera &src, const cui_color *sou
 
 const cui_color *Raster.shown(const Raster &r) => r.motion.active ? r.motion.output : r.display;
 
+// Start the previous camera at 40% opacity and ease it out over 60 ms.
+int motion_opacity(double elapsed) {
+  double time = fmin(1, fmax(0, elapsed / .060));
+  return (int)round(256 * .4 * (1 - _ease(time)));
+}
+
 bool Raster.present(Raster &r, double now, double duration) {
   bool changed = _present_detail(r, now, duration);
   MotionFade *m = &r.motion;
@@ -1264,9 +1303,7 @@ bool Raster.present(Raster &r, double now, double duration) {
     m->presented = true;
   }
   Bounds area = m->overlap;
-  double time = fmin(1, fmax(0, (now - m->started) / .060));
-  // The previous image starts at 40% opacity and reaches zero after 60 ms.
-  int opacity = (int)round(256 * .4 * (1 - _ease(time)));
+  int opacity = motion_opacity(now - m->started);
   if (!changed && was_active && opacity == m->opacity) return false;
   m->opacity = opacity;
   m->active = area.right > area.x && opacity > 0;
@@ -1373,23 +1410,23 @@ static int _surround_step(const Camera &c, int step, size_t limit) {
 
 // Start visible samples first. Sample a wider grid alongside them and finish
 // it at its original world coordinates even if wheel input changes the camera.
-static bool _take_surroundings(Raster &r, RenderJob &job) {
+bool Raster.take_surroundings(Raster &r, RenderJob &job, Camera c, bool moving_out) {
   SampleImage *next = &r.pending_surroundings;
   if (!next->samples) {
     if (!r.samples) return false;
     if (r.step && !r.points) return false;
-    Camera c = r.camera;
     Camera src = r.surroundings.camera;
     if (r.surroundings.colors) {
       double ratio = c.scale / src.scale;
       // Keep a quarter viewport of padding across small drags and wheel ticks.
-      if (ratio >= .5 && _inside_grid(src, c, ratio, .25) &&
+      if (moving_out && ratio < 1.5) return false;
+      if (!moving_out && ratio >= .5 && _inside_grid(src, c, ratio, .25) &&
           r.surroundings.step == _surround_step(src, PREVIEW_STEP / 2, 262144)) return false;
     }
     c.left -= c.width; c.top -= c.height;
     c.width *= 3; c.height *= 3;
     // At cold start, publish a small grid before spending the larger budget.
-    int step = r.surroundings.colors ? _surround_step(c, PREVIEW_STEP / 2, 262144)
+    int step = !moving_out && r.surroundings.colors ? _surround_step(c, PREVIEW_STEP / 2, 262144)
                                      : _surround_step(c, PREVIEW_STEP * 2, 16384);
     size_t count = (size_t)((c.width + step - 1) / step) * ((c.height + step - 1) / step);
     next->samples = malloc(count * sizeof *next->samples);
@@ -1399,6 +1436,7 @@ static bool _take_surroundings(Raster &r, RenderJob &job) {
     next->step = step;
     r.surround_cursor = r.surround_received = 0;
     r.surround_generation++;
+    r.motion_surroundings = moving_out;
   }
   // Reserve most worker slots for the visible view, including on slow orbits.
   int batches = r.limit == PREVIEW_LIMIT ? 1 : 2;
@@ -1408,7 +1446,7 @@ static bool _take_surroundings(Raster &r, RenderJob &job) {
 
 bool Raster.next(Raster &r, RenderJob &j) {
   if (r.flight.id) return r.flight.take(j);
-  if (_take_surroundings(r, j)) return true;
+  if (r.take_surroundings(j, r.camera, false)) return true;
   while (r.step) {
     if (r.tile == r.tile_count) {
       if (r.outstanding) return false;
@@ -1457,7 +1495,8 @@ bool Raster.accept(Raster &r, const RenderJob &j) {
     int step = next->step;
     if (r.surround_received == ((c.width + step - 1) / step) * ((c.height + step - 1) / step)) {
       SampleImage.recolor(*next, r.settings, r.ramp);
-      r.surroundings.close();
+      if (r.motion_surroundings && r.surroundings.colors) r.retain_preview(r.surroundings, NULL);
+      else r.surroundings.close();
       r.surroundings = *next;
       *next = (SampleImage){0};
       if (r.step) {

@@ -417,6 +417,51 @@ At 349.9 million×, outward contrast was 38.94 on the separate browser and 28.23
 
 The offscreen native replay matched all 66 crops from the preceding shared native build across the 3,169× and 349.9-million× scenes. The interrupted-wheel fixtures also matched native and Wasm pixels. With worker replies withheld, the exterior-border check found zero black pixels across 185 changed Chrome cameras and 146 changed native cameras. The check covered pan, zoom-out and both reversal directions.
 
+## What the frozen viewer draws on a wheel event
+
+We compared the JavaScript served by the frozen viewer on port 4415 with `ba2033a:mandelbrot/web/still.js` from x2c-ux. The files matched byte for byte. In that source, follow the wheel handler through `moveView`, `navigate`, `detailLayers`, `paintNavigation` and `project`. Separately follow `startLevel` through `present`, `startFade` and `paintFade`. Those paths do different work.
+
+* **Navigation draws from original sample grids.** The wheel handler resolves the camera against the start of the gesture. If an opaque source covers the destination, it immediately projects retained images in order of world-space sample size. The cached images carry the camera coordinates at which the samples were taken.
+* **Refinement can continue during motion.** Inward navigation can start a render on the next animation frame. When a pass publishes new detail, the original viewer can start a fade. On a wheel event it transforms the existing fade into the requested camera and keeps the pass's original start time.
+* **Zoom-out samples ahead.** The original keeps the fade and margin history from the start of an outward burst. Around each additional 1.5× change in scale it can request more margin samples. If no opaque source covers the requested camera, it keeps the previous display until it has coverage.
+
+In headless Chrome, we traced 48 trusted wheel events on each of four paths at 1536×1024. On the frozen out→in path we counted 48 calls to `paintNavigation`, 249 calls to `project` and 23 calls to `paintFade` **inside** the event handlers. The count excludes rendering between events. On the same path the shared software viewer submitted 46 full RGBA frames from Wasm during the handlers. Its worker pool transferred zero new packets during the gesture.
+
+We then disabled one behavior at a time in the original, via a test-only response rewrite. We kept its camera, palette, source data and wheel input. Delaying refinement until the wheel stopped increased the deep inward-reversal flashes. Omitting the active fade overlay on the projected camera increased outward-reversal flashes. Simply projecting the shared sample grids through Canvas produced the same failure as withholding refinement in the original.
+
+### Cached texture projection in the shared spike
+
+`make spike-web` opens `shared.html?page&layers`. Omit `layers` for the shared software comparison. After the starting view settles, Chrome uploads the original sample grids once. Wasm supplies coverage, source order, camera coordinates, reconstruction coefficients and the motion-fade curve. WebGL2 applies the horizontal and vertical filters to resident textures. It keeps the unblended frame for the next motion fade. Continuous zoom-out requests additional sampled margins through the existing Wasm worker pool. The software renderer resumes refinement at the final camera.
+
+The cached path currently handles wheel input from a settled view. Unfinished grids, unsupported texture sizes, unavailable WebGL2 and missing coverage use software projection. Pan, pinch and flight still use software projection. Native uses the software compositor. Pixel comparisons at rest are exact. GPU and software filtering can round differently during motion.
+
+On this Mac, Chrome received 48 wheel events over 800 ms at 1536×1024. Each reversal changed direction after event 24. We ran each viewer three times and varied their order. Values below are median wheel dispatch to Chrome presentation feedback in milliseconds, taking the median of the three trials.
+
+| Gesture | Frozen web `ba2033a` | Separate web `054abc5` | Shared software | Shared cached textures |
+| --- | ---: | ---: | ---: | ---: |
+| Out | 0.86 | 0.98 | 9.69 | 1.97 |
+| In | 1.23 | 1.23 | 9.12 | 1.30 |
+| Out→in | 1.89 | 1.94 | 12.54 | 1.92 |
+| In→out | 1.07 | 1.03 | 9.49 | 1.33 |
+
+The cached path submitted all 48 wheel positions on every gesture in all three trials. Chrome can coalesce positions before presentation. On zoom-out, the 95th percentile gap between presented cameras was 17.50 ms on the cached viewer and 17.21 ms on the frozen viewer. On out→in it was 17.46 ms and 19.11 ms, respectively. Including Chrome's input queue, median zoom-out latency was 34.66 ms on cached textures, 41.81 ms on shared software and 33.47 ms on the frozen viewer.
+
+The fidelity replay used 32 wheel events at 349.9 million×. We measured contrast at each turn and counted one-frame excursions greater than 20 RGB levels at 10,404 aligned world positions. Higher contrast indicates stronger differences between neighboring pixels. A larger excursion count indicates more isolated flashes.
+
+| Deep-scene replay | Inward contrast | Outward contrast | Flashes at in→out | Flashes at out→in |
+| --- | ---: | ---: | ---: | ---: |
+| Frozen viewer | 12.22 | 38.94 | 0 | 1,184 |
+| Frozen, refinement held until idle | 34.46 | 38.94 | 666 | 2,011 |
+| Frozen, projected fade overlay omitted | 12.23 | 38.94 | 0 | 2,011 |
+| Shared software | 25.04 | 28.23 | 13 | 79 |
+| Shared cached textures | 25.03 | 28.24 | 14 | 80 |
+
+The cached path preserves the shared renderer's outward contrast at this scene. The frozen viewer retains more outward contrast and produces more outward-reversal flashes. At rest, reversing wheel input restored the identical RGBA grid at 538,425× and 2.26 trillion×. We also held worker replies, reversed during unfinished refinement, released the replies, and compared the settled pixels to a cold software render. All 66 recorded native crops at 3,169× and 349.9 million× matched the prior shared native build.
+
+The held-worker exterior test found zero black border pixels across 184 changed Chrome frames and 149 changed native frames during pan, zoom-out and both reversals. During the long held-worker zoom-out the cached path submitted 25 of 48 wheel positions before software filled the uncovered margin. With workers enabled, the next sampled margin arrived in time for the cached path to submit all 48.
+
+To repeat the measurements against separately served builds, supply one or more viewer URLs to `node tests/gesture-timing.cjs --trace-wheel` or `node tests/reversal-fidelity.cjs`. The fidelity test accepts `--hold-refinement` and `--omit-overlay` for the frozen viewer. Run `node tests/cached-projection.cjs http://127.0.0.1:62205/shared.html` to check input during refinement, reversals and exact settled output.
+
 ## Remaining differences
 
 The original browser scatters individual high-contrast pixels across 16 waves and refines its offscreen margin. The shared renderer samples wide surroundings during visible refinement and prepares two additional offscreen margins after the visible pixels are complete. The order of refinement and the fade during a reversal still differ. Long interactive sessions, memory pressure, and other browsers remain unverified.

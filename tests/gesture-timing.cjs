@@ -22,6 +22,8 @@ async function replay(browser, url, kind, edges, traceWheel) {
         assert.ok(body.includes(draw));
         body = body.replace(draw, draw + '\nwindow.drawn = [core._view_real(), core._view_imaginary(), core._view_zoom()];');
         if (traceWheel) body = body.replace(draw, draw + ' window.markCamera?.(core._view_zoom());');
+        body = body.replace('    cachedDraws++;', '    cachedDraws++; window.drawn = [core._view_real(), core._view_imaginary(), core._view_zoom()];' +
+          (traceWheel ? ' window.markCamera?.(core._view_zoom());' : ''));
         body += '\nwindow.readCamera = () => window.drawn; window.targetZoom = () => core._view_zoom();';
       } else {
         if (traceWheel) body = body.replaceAll('displayedCamera = view;', 'displayedCamera = view; window.markCamera?.(homeScale / view.scale);');
@@ -42,7 +44,7 @@ async function replay(browser, url, kind, edges, traceWheel) {
     });
     const start = pan || edges ? [-1.6, .8, 32] : [...boundary, outward ? baselineZoom : baselineZoom / 8];
     url.searchParams.set('page', '');
-    if (traceWheel) url.searchParams.set('test', '');
+    if (traceWheel || url.searchParams.has('layers')) url.searchParams.set('test', '');
     url.hash = 'view=' + start + '&palette=' + palette;
     await page.goto(String(url));
     await page.waitForFunction(name => window.readCamera?.() && performance.getEntriesByName(name + '-done').length, script);
@@ -125,7 +127,8 @@ async function replay(browser, url, kind, edges, traceWheel) {
     assert.ok(Math.abs(zoom / end[2] - 1) < 1e-7);
     const intervals = trace.slice(1).map((row,i) => row[0]-trace[i][0]).sort((a,b) => a-b);
     const quantile = q => intervals[Math.ceil(q*intervals.length)-1];
-    console.log(JSON.stringify({viewer: url.origin + url.pathname, kind, edges, presentation, cameras: trace.length, medianMs: quantile(.5),
+    const cachedDraws = url.searchParams.has('layers') ? await page.evaluate(() => sharedViewer.stats().cachedDraws) : undefined;
+    console.log(JSON.stringify({viewer: url.origin + url.pathname, kind, edges, presentation, cachedDraws, cameras: trace.length, medianMs: quantile(.5),
       p95Ms: quantile(.95), firstMs: trace[0][0]-inputStart, lastMs: trace.at(-1)[0]-inputStart}));
   } finally { await page.close(); }
 }
