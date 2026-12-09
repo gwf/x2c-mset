@@ -9,7 +9,7 @@ a:hover,button:hover { color:var(--accent) }
 .masthead { padding:16px 0; border-bottom:1px solid var(--rule); font-size:.85rem }
 .masthead a, .actions a { text-decoration:none }
 .wordmark { font:1.35rem Georgia,serif; letter-spacing:-.05em }
-.intro { display:flex; gap:clamp(20px,4vw,56px); align-items:baseline; padding:22px 0 20px }
+.intro { display:flex; gap:clamp(20px,4vw,56px); align-items:last baseline; padding:22px 0 20px }
 h1,h2 { font-family:Georgia,"Times New Roman",serif; font-weight:normal }
 h1 { font-size:clamp(4rem,8vw,7rem); line-height:1; letter-spacing:-.075em }
 .intro p, .tools p, .guide-grid p, footer { color:var(--quiet) }
