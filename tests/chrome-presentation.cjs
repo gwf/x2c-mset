@@ -55,7 +55,7 @@ function summarize(events, shared, selected) {
     return [.5,.95].map(q => +(sorted[Math.ceil(q*sorted.length)-1] / 1000).toFixed(2));
   }
   const inputs = [...wheels.values()].sort((a,b) => a.received-b.received);
-  const selectedMs = {};
+  const selectedMs = {}, selectedStages = {};
   const delivered = [], endToEnd = [], queue = [], after = [], submit = [], compositor = [], intervals = [];
   for (const [i,w] of inputs.entries()) {
     queue.push(w.received - w.input);
@@ -65,7 +65,10 @@ function summarize(events, shared, selected) {
       Math.abs(f.zoom / w.target - 1) < 1e-12 && presented.has(f.id));
     if (!f) continue;
     const end = presented.get(f.id);
-    if (selected.includes(i+1)) selectedMs[i+1] = (end-w.received)/1000;
+    if (selected.includes(i+1)) {
+      selectedMs[i+1] = (end-w.received)/1000;
+      selectedStages[i+1] = {dispatchToCanvasMs:(f.draw-w.received)/1000, canvasToPresentationMs:(end-f.draw)/1000};
+    }
     delivered.push(end);
     endToEnd.push(end - w.input);
     after.push(end - w.received);
@@ -74,7 +77,7 @@ function summarize(events, shared, selected) {
   }
   assert.ok(delivered.length > inputs.length / 2, 'too few camera submissions matched Chrome presentation feedback');
   for (let i=1; i<delivered.length; i++) if (delivered[i] > delivered[i-1]) intervals.push(delivered[i]-delivered[i-1]);
-  return {...(selected.length && {selectedMs}), inputs: inputs.length, matched: delivered.length, queueMs: distribution(queue),
+  return {...(selected.length && {selectedMs, selectedStages}), inputs: inputs.length, matched: delivered.length, queueMs: distribution(queue),
     dispatchToPresentationMs: distribution(after), inputToPresentationMs: distribution(endToEnd),
     presentedGapMs: distribution(intervals),
     ...(shared && {dispatchToCanvasMs: distribution(submit), canvasToPresentationMs: distribution(compositor)})};

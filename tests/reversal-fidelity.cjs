@@ -6,6 +6,10 @@ const args = process.argv.slice(2), urls = args.filter(a => !a.startsWith('--'))
 assert.ok(urls.length, 'Supply at least one still.html or shared.html URL');
 const hold = args.includes('--hold-refinement'), omit = args.includes('--omit-overlay');
 const interrupt = args.includes('--interrupt'), timing = args.includes('--timing'), exterior = args.includes('--edges');
+const cycles = Number(args.find(s => s.startsWith('--cycles='))?.slice(9) ?? 1);
+assert.ok(Number.isInteger(cycles) && cycles>=1 && (cycles===1 || (interrupt && timing)),
+  'Repeated cycles require --interrupt --timing');
+const {installFidelityMeter} = require('./gesture-fidelity.cjs');
 const {startTrace} = require('./chrome-presentation.cjs');
 const center = exterior ? [-1.6,.8,32] : [-.6445365216307005,.4238504960836727,349897759.4806196];
 const palette = '1740915533,0,3,3,67,144,118';
@@ -18,6 +22,7 @@ async function replay(browser, address) {
   url.hash = 'view=' + center + '&palette=' + palette;
   const page = await browser.newPage({viewport:{width:768,height:512},deviceScaleFactor:2});
   try {
+    await page.addInitScript(installFidelityMeter);
     if (interrupt) await page.addInitScript(() => {
       const queued = [];
       window.passPublished = (scale, step) => {
@@ -69,6 +74,7 @@ async function replay(browser, address) {
         if (interrupt) replace("    performance.mark(step === 1 ?", "    window.passPublished(view.scale,step); performance.mark(step === 1 ?");
         if (timing) body=body.replaceAll('displayedCamera = view;', 'displayedCamera = view;window.markCamera?.(homeScale/view.scale);');
         body+='\nwindow.targetZoom=()=>homeScale/camera.scale;';
+        if (cycles>1) body+='\nwindow.settledAtCamera=()=>!activeFade && cache.includes(visibleView) && sameView(visibleView.view,camera);';
         if (hold) replace('} else if (!navigationFrame) navigationFrame = requestAnimationFrame(() => {',
           `} else if (wheel && !pointers.size) {
             cancelAnimationFrame(navigationFrame); navigationFrame=0;
@@ -99,7 +105,18 @@ async function replay(browser, address) {
     let scale = await page.evaluate(t => t ? cameraRead()[2] : capture(), timing);
     const turns = [];
     let blackEdges = 0;
-    for (let i=0; i<32; i++) {
+    const initialScale=scale;
+    for (let event=0; event<32*cycles; event++) {
+      const i=event%32;
+      if (!i && event) {
+        await page.waitForTimeout(550);
+        await page.waitForFunction(({file,initialScale}) => {
+          if (Math.abs(cameraRead()[2]/initialScale-1)>1e-12) return false;
+          if (file==='still') return settledAtCamera();
+          const s=sharedViewer.stats();
+          return s.completed && !s.fading && !s.pendingWorkers;
+        }, {file,initialScale}, {timeout:120000});
+      }
       const turn = interrupt && (i===7 || i===23);
       if (turn) await page.evaluate(old => {window.turnPass=null;window.arm=old;},scale);
       await session.send('Input.dispatchMouseEvent', {type:'mouseWheel',x:384,y:256,deltaX:0,deltaY:i<8||i>=24?-16:16});
@@ -121,41 +138,17 @@ async function replay(browser, address) {
     }
     if (timing) {
       await page.waitForTimeout(150);
-      const presentation=await finish([9,25]);
-      assert.ok([9,25].every(i => i in presentation.selectedMs), 'missing reversal presentation feedback');
+      const selected=Array.from({length:cycles}, (_,i)=>[32*i+9,32*i+25]).flat();
+      const presentation=await finish(selected);
+      assert.equal(presentation.inputs, 32*cycles, 'Chrome did not dispatch every wheel event');
+      if (cycles===1) assert.ok(selected.every(i => i in presentation.selectedMs), 'missing reversal presentation feedback');
       console.log(JSON.stringify({viewer:address,turns,presentation,cachedDraws:await page.evaluate(()=>window.sharedViewer?.stats().cachedDraws)}));
       return;
     }
     if (exterior) assert.equal(blackEdges, 0, 'exterior camera exposed black border pixels');
     const metrics = await page.evaluate(() => {
-      const at = (f,x,y,c) => framesRead[f].pixels[4*(256*y+x)+c];
-      function contrast(f) {
-        let sum=0;
-        for(let y=16;y<240;y++) for(let x=16;x<239;x++) for(let c=0;c<3;c++)
-          sum+=Math.abs(at(f,x+1,y,c)-at(f,x,y,c))+Math.abs(at(f,y,x+1,c)-at(f,y,x,c));
-        return sum/(2*224*223*3);
-      }
-      function sample(f,x,y,c) {
-        const a=framesRead[0].cam,b=framesRead[f].cam,r=a[2]/b[2];
-        const px=(a[0]+640+x+.5)*r-b[0]-640.5, py=(a[1]+384+y+.5)*r-b[1]-384.5;
-        const ix=Math.floor(px),iy=Math.floor(py),dx=px-ix,dy=py-iy;
-        return (at(f,ix,iy,c)*(1-dx)+at(f,ix+1,iy,c)*dx)*(1-dy)+
-          (at(f,ix,iy+1,c)*(1-dx)+at(f,ix+1,iy+1,c)*dx)*dy;
-      }
-      function excursions(f) {
-        let count=0, sites=0;
-        for(let y=26;y<229;y+=2) for(let x=26;x<229;x+=2) {
-          sites++;
-          for(let c=0;c<3;c++) {
-            const v=sample(f,x+.371,y+.629,c);
-            const a=v-sample(f-1,x+.371,y+.629,c), b=v-sample(f+1,x+.371,y+.629,c);
-            if(a*b>0 && Math.min(Math.abs(a),Math.abs(b))>20) {count++;break;}
-          }
-        }
-        return {count, sites, percent:100*count/sites};
-      }
-      return {contrast:[contrast(8),contrast(24)], excursions:[excursions(8),excursions(24)],
-        cachedDraws:window.sharedViewer?.stats().cachedDraws};
+      const {contrast,excursions}=gestureFidelity(framesRead);
+      return {contrast:[contrast[8],contrast[24]], excursions, cachedDraws:window.sharedViewer?.stats().cachedDraws};
     });
     console.log(JSON.stringify({viewer:address, hold, omit, turns, ...(exterior && {blackEdges}), ...metrics}));
   } finally { await page.close(); }

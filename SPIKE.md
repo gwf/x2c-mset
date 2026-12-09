@@ -492,6 +492,39 @@ In a separate 538,425× regression, the first reverse frame restored all 640×40
 
 Run `node tests/reversal-fidelity.cjs --interrupt URL...` for fidelity. Add `--timing` for Chrome presentation feedback without pixel readback, or `--edges` to check the exterior. Run `python3 tests/native-gestures.py --interrupt --edges --runs 1` for the native border check. The first-frame retention regressions run in `make check-spike`.
 
+### Where fine detail softens during zoom-out
+
+We took one settled 1536×1024 RGBA grid at 349.9 million× and replayed 32 trusted Chrome wheel events. Wasm supplied the same destination rectangles to both projectors. We transferred the grid losslessly to the frozen viewer and verified its SHA-256 before projection. The central crop stayed inside the finest grid. No worker published new samples during the replay. At 1:1 both projectors measured 54.77 levels of neighboring-pixel contrast.
+
+At wheel 24 the projected image was 0.889865 times its starting size. The flash count measures one-frame excursions above 20 channel levels across 10,404 world-aligned positions at the outward reversal.
+
+| Same grid, same cameras | Outward contrast | Flashes at out→in |
+| --- | ---: | ---: |
+| Frozen Canvas projection at `ba2033a` | 38.91 | 2,012 |
+| Shared six-tap projection before the fade | 30.82 | 298 |
+| Shared projection with the 60 ms motion fade | 28.24 | 80 |
+| Two-tap linear reduction before the fade | 38.93 | 1,995 |
+| Two-tap linear reduction with the same motion fade | 34.12 | 696 |
+
+The dense reduction filter accounts for 8.09 contrast levels on this camera. Blending the preceding frame accounts for another 2.58 at the start of the fade. In an isolated build we replaced only the shrinking dense-grid coefficients in `_reduction_phases` with the two adjacent linear weights. The projected contrast then matched Canvas within 0.02 levels. With live refinement interrupted at the eight-pixel pass, the linear build produced 1,256 outward-reversal flashes. We kept the six-tap filter. These measurements apply to this scene and wheel path.
+
+Run `node tests/fine-grid.cjs SHARED_URL FROZEN_URL` to reproduce the stage comparison. Run `node tests/reversal-fidelity.cjs --interrupt --timing --cycles=8 URL` for repeated live reversals. Timing uses Chrome presentation feedback and excludes canvas readback.
+
+### Repeated interrupted reversals
+
+We ran four batches of eight round trips on the shared viewer and two batches on the frozen viewer. Each round trip started at the settled origin. Both turns interrupted the eight-pixel pass. Each batch used a new Chrome page. The threshold below counts delays of at least 16.0 ms from trusted wheel dispatch to presentation feedback.
+
+| Viewer | First reversing wheel | Matched turns | Median | Maximum | At least 16 ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Frozen | in→out | 16 | 0.66 ms | 4.69 ms | 0 |
+| Shared | in→out | 32 | 3.67 ms | 17.24 ms | 6 |
+| Frozen | out→in | 16 | 3.05 ms | 3.58 ms | 0 |
+| Shared | out→in | 32 | 4.12 ms | 16.83 ms | 3 |
+
+Chrome matched all 1,024 shared and 512 frozen wheel positions to presentation feedback. Across the nine slow shared reversals, the viewer submitted the canvas in 0.13–0.40 ms. The subsequent wait for presentation was 16.18–17.09 ms. Seven of the nine occurred in the final eight-cycle batch. The trace measures GPU and compositor work and display scheduling together after canvas submission. It cannot attribute the delay to an individual stage in that interval.
+
+The exterior check found zero black pixels in the four-pixel borders across 32 changed Chrome cameras and 61 changed native cameras. The native input replay ran offscreen. The native/Wasm detail-retention suite passed.
+
 ## Remaining differences
 
 The original browser scatters individual high-contrast pixels across 16 waves and refines its offscreen margin. The shared renderer samples wide surroundings during visible refinement and prepares two additional offscreen margins after the visible pixels are complete. The order of refinement and the fade during a reversal still differ. Long interactive sessions, memory pressure, and other browsers remain unverified.
