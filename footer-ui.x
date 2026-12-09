@@ -8,7 +8,7 @@ enum {
   PREVIOUS = 1, NEXT, RAMP, TRAY, FULLSCREEN, DEPTH, INFO,
   COPY_LINK, COPY_EMBED, AUTHOR_LINK, X2C_LINK, DOWNLOAD_IMAGE, POST_VIEW,
   STOPS, CYCLES, PHASE, SATURATION, CONTRAST, BRIGHTNESS,
-  ACCEPT_PALETTE, RESET_PALETTE, CANCEL_PALETTE, CONTROL_COUNT
+  ACCEPT_PALETTE, RESET_PALETTE, CANCEL_PALETTE, REPO_LINK, CONTROL_COUNT
 };
 enum { INFO_OPEN = 1, PALETTE_OPEN = 2 };
 
@@ -368,6 +368,8 @@ static void _info_card(Ui ui, float width, float height) {
             _mark(ui, X2C_LINK);
             ui.secondary(".");
           }
+          if (ui.link("GitHub")) _changed(REPO_LINK);
+          _mark(ui, REPO_LINK);
         }
       }
     }

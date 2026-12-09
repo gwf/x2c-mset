@@ -72,13 +72,27 @@ async function probe(browser, origin, ratio, newControls) {
       const cursor = () => frame.locator('canvas').first().evaluate(c => getComputedStyle(c).cursor);
       const dragPhase = async (dx,dy) => {
         const [x,y] = await point('phase');
-        await page.mouse.move(x,y); assert.equal(await cursor(),'grab');
-        await page.mouse.down(); assert.equal(await cursor(),'grabbing');
+        await page.mouse.move(x,y); assert.equal(await cursor(),'ns-resize');
+        await page.mouse.down(); assert.equal(await cursor(),'ns-resize');
         await page.mouse.move(x+dx,y+dy,{steps:4}); await page.mouse.up();
       };
+      const beforeDrag = await value();
       await dragPhase(32,0);
+      assert.equal(await value(), beforeDrag);
+      await page.keyboard.down('Shift');
+      await dragPhase(0,-32);
+      await page.keyboard.up('Shift');
+      const fine = await value();
+      assert(fine > beforeDrag);
+      await page.keyboard.press('Backspace');
+      assert.equal(await value(), beforeDrag);
+      await dragPhase(0,-32);
       const accepted = await value();
-      assert(accepted > 0);
+      assert(accepted > fine);
+      await page.keyboard.press('Shift+ArrowUp');
+      assert.equal(await value(), accepted + 10);
+      await page.keyboard.press('PageDown');
+      assert.equal(await value(), accepted);
       await click('accept-palette');
       assert.equal(await frame.locator('#knobs').isHidden(),true);
       await click('tray');
@@ -99,7 +113,10 @@ async function probe(browser, origin, ratio, newControls) {
       }
       for (const name of dials.filter(name => name !== 'phase')) {
         const old = await frame.locator('#'+name).inputValue();
-        await page.mouse.move(...await point(name)); await page.mouse.wheel(0,-100);
+        await page.mouse.move(...await point(name));
+        await page.mouse.wheel(0,-100);
+        assert.equal(await frame.locator('#'+name).inputValue(),old, 'Hover alone cannot turn a CUI dial');
+        await click(name); await page.mouse.wheel(0,-100);
         await frame.waitForFunction(([id,value]) => document.getElementById(id).value !== value,[name,old]);
       }
       await click('reset-palette');
@@ -107,12 +124,12 @@ async function probe(browser, origin, ratio, newControls) {
         assert.equal(await frame.locator('#'+id).inputValue(),expected);
       assert.equal(await value(),accepted);
       assert.equal(await frame.locator('#knobs').isHidden(),false);
-      await page.mouse.move(...await point('phase')); await page.mouse.wheel(0,-100);
+      await click('phase'); await page.mouse.wheel(0,-100);
       await frame.waitForFunction(v => +document.getElementById('phase').value > v,accepted);
       await click('cancel-palette');
       assert.equal(await value(),accepted);
       assert.equal(await frame.locator('#knobs').isHidden(),true);
-      await click('tray'); await dragPhase(-14,0); await page.keyboard.press('Escape');
+      await click('tray'); await dragPhase(0,14); await page.keyboard.press('Escape');
       assert.equal(await value(),accepted);
       await click('tray'); await dragPhase(0,12);
       await click('tray');
@@ -125,9 +142,9 @@ async function probe(browser, origin, ratio, newControls) {
       await frame.waitForFunction(() => document.getElementById('knobs').hidden);
       assert.equal(await value(),dismissed);
       assert.equal(await cursor(),'crosshair');
-      await click('tray'); await dragPhase(12,0);
+      await click('tray'); await dragPhase(0,-12);
       await click('reset-palette'); assert.equal(await value(),dismissed);
-      await dragPhase(15,0);
+      await dragPhase(0,-15);
       const outside = await value();
       assert.notEqual(outside,dismissed);
       await page.mouse.click(canvas.x+canvas.width+14,200);
@@ -136,6 +153,12 @@ async function probe(browser, origin, ratio, newControls) {
       await click('info');
       const card = frame.locator('#about');
       assert.equal(await card.getByRole('button').count(),4);
+      await frame.locator('#repo-link').evaluate(link => link.addEventListener('click', event => {
+        event.preventDefault();
+        window.repositoryLink = link.href;
+      }, {once:true}));
+      await click('repo-link');
+      assert.equal(await frame.evaluate(() => window.repositoryLink),'https://github.com/gwf/x2c-mset');
       assert.equal(await frame.locator('#author-link').getAttribute('href'),'https://flake.org');
       assert.equal(await frame.locator('#x2c-link').getAttribute('href'),'https://x2c-lang.dev');
       await page.mouse.move(...await point('copy-link')); assert.equal(await cursor(),'pointer');

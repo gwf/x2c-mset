@@ -101,6 +101,25 @@ async function main() {
     const fileHash = async file => createHash('sha256').update(await fs.readFile(file)).digest('hex');
     await page.goto(root + 'shared.html?page&test' + fixture);
     await done();
+    // The resizable same-origin embed stores the live camera in its outer URL.
+    const host = await browser.newPage({viewport:{width:480,height:320}});
+    try {
+      await host.route('**/still.html*', route => {
+        const target = new URL(route.request().url());
+        target.pathname = target.pathname.replace('still.html', 'shared.html');
+        return route.fulfill({status:302,headers:{location:target.href}});
+      });
+      await host.goto(root + 'still-embed.html?test' + fixture);
+      const embedded = host.frames().find(frame => frame.parentFrame());
+      await embedded.waitForFunction(() => window.sharedViewer?.stats().completed);
+      const before = new URL(host.url()).hash;
+      const box = await host.locator('iframe').boundingBox();
+      await host.mouse.move(box.x + box.width/2,box.y + box.height/2);
+      await host.mouse.wheel(0,-100);
+      await host.waitForFunction(old => location.hash !== old, before);
+      assert.equal(new URL(host.url()).hash, new URL(embedded.url()).hash);
+      assert(Number(new URLSearchParams(new URL(host.url()).hash.slice(1)).get('view').split(',')[2]) > 16);
+    } finally { await host.close(); }
     await checkTwoWheels(page);
     await checkCachedProjection(browser, root + 'shared.html');
     const first = await digest(page);

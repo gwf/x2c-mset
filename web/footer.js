@@ -6,7 +6,7 @@ import {paletteWithStops} from './palettes.js';
 // browser accessibility and invoke the viewer's existing navigation handlers.
 const names = [null, 'previous', 'next', 'rotation', 'tray', 'fullscreen',
   'depth', 'info', 'copy-link', 'copy-embed', 'author-link', 'x2c-link', 'download-image', 'post-view',
-  'stops', 'cycles', 'phase', 'saturation', 'contrast', 'brightness', 'accept-palette', 'reset-palette', 'cancel-palette'];
+  'stops', 'cycles', 'phase', 'saturation', 'contrast', 'brightness', 'accept-palette', 'reset-palette', 'cancel-palette', 'repo-link'];
 // A shared link stores the palette as seed,rotation,stops,cycles,saturation,
 // contrast,brightness. Read it before the viewer rewrites the hash.
 const paletteFields = [[0, 0, 0xffffffff], [1, 0, 359], [2, 2, 24], [7, 1, 10],
@@ -51,7 +51,7 @@ export async function mountFooter(viewport, setPalette, viewFragment, pageName =
   let layoutFrames = 0;
   let raf, wakeup, hideTimer, pointer, revealPointer, slider, hovering, previousTime = performance.now();
   let rect = overlay.getBoundingClientRect(), frames = 0;
-  let mouse, drag, wheelDial, wheelSteps = 0;
+  let mouse, pressedControl;
   const paletteNames = ['rotation', 'stops', 'cycles', 'phase', 'saturation', 'contrast', 'brightness'];
   const depth = elements[names.indexOf('depth')];
 
@@ -223,9 +223,9 @@ export async function mountFooter(viewport, setPalette, viewFragment, pageName =
   function isDial(name) {return name && name !== 'rotation' && paletteNames.includes(name);}
   function updateCursor() {
     const {x,y} = mouse;
-    const name = drag?.name ?? controlAt(x,y);
+    const name = pressedControl ?? controlAt(x,y);
     let cursor = 'crosshair';
-    if (isDial(name)) cursor = drag ? 'grabbing' : 'grab';
+    if (isDial(name)) cursor = 'ns-resize';
     else if (name === 'rotation' || name === 'depth') cursor = 'ew-resize';
     else if (name) cursor = byId(name)?.disabled ? 'default' : 'pointer';
     else if (y >= rect.height-(expanded ? 56 : 22) || (popup && wasm._footer_over_panel(x,y))) cursor = 'default';
@@ -240,6 +240,7 @@ export async function mountFooter(viewport, setPalette, viewFragment, pageName =
     if (!expanded || hideTimer || viewport.querySelector('.accessible').contains(document.activeElement)) return;
     hideTimer = setTimeout(() => {hideTimer=0; expanded=false; schedule();}, delay);
   }
+  const modifiers = e => Number(e.shiftKey) + 2*Number(e.ctrlKey) + 4*Number(e.altKey) + 8*Number(e.metaKey);
   function consume(e) { e.preventDefault(); e.stopImmediatePropagation(); }
   function handlePointer(e) {
     if (!e.isPrimary || (e.type==='pointerdown' && e.button!==0)) return;
@@ -286,20 +287,18 @@ export async function mountFooter(viewport, setPalette, viewFragment, pageName =
     consume(e); hovering=true;
     if (down) {
       pointer=e.pointerId;
-      drag = {name,x,y};
+      pressedControl = name;
       overlay.focus({preventScroll:true});
       overlay.setPointerCapture(pointer);
     }
     if (!probeOutside) {
       const cancelled = e.type === 'pointercancel';
-      // The stock knob consumes vertical displacement. Project both axes
-      // onto that displacement while the knob owns the pointer.
-      const inputY = move && isDial(drag?.name) ? y - (x-drag.x) : y;
-      wasm._footer_pointer(cancelled ? -1 : x,cancelled ? -1 : inputY,move ? -1 : Number(down));
+      wasm._footer_key(0,0,modifiers(e));
+      wasm._footer_pointer(cancelled ? -1 : x,cancelled ? -1 : y,move ? -1 : Number(down));
       draw();
     }
     if (!move && !down) {
-      pointer=undefined; drag=undefined;
+      pointer=undefined; pressedControl=undefined;
       if (mouse) updateCursor();
       if (slider) {emit(slider,'change'); slider=undefined;}
       if (e.pointerType !== 'mouse') hide(2200);
@@ -320,24 +319,12 @@ export async function mountFooter(viewport, setPalette, viewFragment, pageName =
   viewport.addEventListener('wheel', e => {
     const r=overlay.getBoundingClientRect(), x=e.clientX-r.left, y=e.clientY-r.top;
     const name = controlAt(x,y);
-    if (name !== wheelDial) {wheelDial=name; wheelSteps=0;}
     if (!name && !(popup && wasm._footer_over_panel(x,y))) return;
     // CUI scrolls 44 logical pixels per wheel unit.
     const unit = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 :
       e.deltaMode === WheelEvent.DOM_DELTA_PAGE ? r.height : 1;
     consume(e);
-    if (isDial(name)) {
-      wheelSteps -= (e.deltaY || -e.deltaX) * unit / 44;
-      const steps = Math.trunc(wheelSteps);
-      if (steps) {
-        const input = byId(name);
-        const value = Math.max(+input.min,Math.min(+input.max,input.valueAsNumber + steps));
-        wasm._footer_adjust(names.indexOf(name),value);
-        wheelSteps -= steps;
-        draw();
-      }
-      return;
-    }
+    wasm._footer_key(0,0,modifiers(e));
     wasm._footer_pointer(x,y,-1);
     wasm._footer_scroll(-e.deltaX*unit/44,-e.deltaY*unit/44);
     draw();
@@ -347,7 +334,7 @@ export async function mountFooter(viewport, setPalette, viewFragment, pageName =
     const key=keys.indexOf(e.key);
     if (key<=0 || e.key==='Tab') return;
     consume(e);
-    wasm._footer_key(key,Number(type==='keydown'),Number(e.shiftKey)+2*Number(e.ctrlKey)+4*Number(e.altKey));
+    wasm._footer_key(key,Number(type==='keydown'),modifiers(e));
     draw();
   },true);
   overlay.addEventListener('blur',()=>{wasm._footer_focus(0); schedule();});

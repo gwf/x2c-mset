@@ -225,5 +225,6 @@ static void _share(Explorer &e, unsigned events) {
   if (events & (1u << DOWNLOAD_IMAGE))
     mset_save_image(e.raster.shown(), e.raster.camera.width, e.raster.camera.height);
   if (events & (1u << AUTHOR_LINK)) mset_open_url("https://flake.org");
+  if (events & (1u << REPO_LINK)) mset_open_url("https://github.com/gwf/x2c-mset");
   if (events & (1u << X2C_LINK)) mset_open_url("https://x2c-lang.dev");
 }

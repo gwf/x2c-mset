@@ -2,6 +2,10 @@
 
 Explore the Mandelbrot set in a native macOS window or a browser. Each viewer opens at the full set, centered on (−0.5, 0) at 1×. Drag to pan, scroll or pinch to zoom, and use the footer to change the palette. The info card lets you copy a view link, copy an iframe, save the visible fractal as a PNG, or prepare a social post.
 
+[![Mandelbrot set in the mset viewer](docs/viewer.png)](#run-from-source)
+
+Run `make web` to explore the image. Choose **About → Copy embed** to put the interactive viewer on a site that supports iframes.
+
 ## Run a download
 
 Download the native app or the static web viewer from the [private releases](https://github.com/gwf/x2c-mset/releases).

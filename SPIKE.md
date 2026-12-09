@@ -569,6 +569,30 @@ From the settled 349.9-million× scene at 1536×1024, we measured elapsed time f
 
 These are individual runs. The regressions at that revision also withheld worker replies and checked initial motion. The native regression checked pixel coverage during that motion.
 
+## Default renderer review after removing Fly Home
+
+At `c835d84` the native app already used the shared renderer. The ordinary browser build, its index and the downloadable site still used the separate browser renderer. The shared browser required `shared.html?layers` for cached GPU projection.
+
+**Palette editing is the clearest remaining browser regression.** On a settled 1536×1024 canvas at 16×, eight keyboard steps increased brightness from 118 to 126. Across two runs per viewer, Chrome spent a median 52.10 ms handling each input on the shared viewer and 0.25 ms on the frozen viewer. This measures synchronous main-thread work through the input handler. The frozen viewer changes the canvas display filter. The shared renderer recolors its retained layers and visible samples. Run `node tests/palette-timing.cjs SHARED_URL FROZEN_URL` to repeat the comparison.
+
+At 349.9 million×, the shared viewer presented seven of eight first reversing wheels in under 1 ms. One in→out reversal took 16.67 ms, including 0.20 ms to submit the canvas. The frozen viewer took 0.51–4.52 ms on those eight turns. Chrome matched all 128 inputs on each viewer. In the separate image replay, outward contrast measured 30.81 versus 38.94 on the frozen browser. The shared viewer recorded 192 out→in flashes versus 594 across 10,404 sample positions. The six-tap filter remains in use. The interrupted exterior checks found zero black border pixels across 32 Chrome and 72 native camera changes.
+
+The 320×240 offscreen native comparison used `054abc5`, the last separate native renderer. The frozen prototype at `ba2033a` contains the browser viewer. Across three runs an eight-pixel pan finished exact sampling in a median 45.5 ms on shared native and 1.9 ms on separate native. At 2.26 trillion× the shared viewer finished in 387.5 ms and the separate viewer in 2,342.7 ms. These times measure completion of exact sampling. A projected frame can appear earlier.
+
+### Native sampling parallelism
+
+The production app permits six concurrent sampling batches on a macOS dispatch queue. We changed the slot limit in an isolated build on the 16-core M4 Max (12 performance cores, four efficiency cores). Each result used three runs with the order of limits rotated.
+
+| Measurement | Six slots | Twelve slots | Sixteen slots |
+| --- | ---: | ---: | ---: |
+| Exact sampling at 16×, 768×512, median | 158.7 ms | 104.3 ms | 103.6 ms |
+| Exact sampling at 2.26 trillion×, 768×512, median | 1,711.1 ms | 918.6 ms | 741.1 ms |
+| Slowest draw during that deep refinement, median of three runs | 12.2 ms | 16.6 ms | 23.6 ms |
+| Deep zoom and reversal, 1536×1024, median of 96 draws | 23.09 ms | 22.96 ms | 22.77 ms |
+| Same gesture, 95th-percentile draw | 25.50 ms | 24.25 ms | 24.89 ms |
+
+The gesture test exercised the production native input handler and offscreen draw loop. It excluded AppKit delivery and physical display timing. More sampling slots improved deep refinement. The cost of drawing the moving image changed little.
+
 ## Remaining differences
 
 The original browser scatters individual high-contrast pixels across 16 waves and refines its offscreen margin. The shared renderer samples wide surroundings during visible refinement and prepares two additional offscreen margins after the visible pixels are complete. The order of refinement and the fade during a reversal still differ. Long interactive sessions, memory pressure, and other browsers remain unverified.

@@ -34,7 +34,9 @@ function fragment() {
 
 function syncLink() {
   const hash = fragment();
-  if (location.hash !== hash) history.replaceState(null, '', hash);
+  if (location.hash === hash) return;
+  history.replaceState(null, '', hash);
+  if (parent !== window) parent.postMessage({view: hash}, location.origin);
 }
 
 function paint() {
