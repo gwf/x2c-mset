@@ -43,10 +43,15 @@ async function run() {
     assert.equal((await landing.goto(root.href)).status(),200);
     assert.equal(await landing.locator('h1').innerText(),'mset');
     assert.equal(await landing.locator('#guide h3').count(),3);
-    for (const file of ['mset-macos-arm64.zip','mset-linux-amd64.deb']) {
-      const download = landing.locator(`nav.downloads a[download][href="https://flake.org/downloads/mset/${file}"]`);
+    assert(await landing.locator('.intro + #stage > #viewer').isVisible());
+    const install = landing.locator('#guide + #install');
+    for (const [heading,file] of [['Install on macOS','mset-macos-arm64.zip'],['Install on Ubuntu','mset-linux-amd64.deb']]) {
+      const platform = install.locator('section').filter({has:landing.getByRole('heading',{name:heading})});
+      const download = platform.locator(`a[download][href="https://flake.org/downloads/mset/${file}"]`);
       assert(await download.isVisible(), file);
-      assert((await download.boundingBox()).y < (await landing.locator('#viewer').boundingBox()).y);
+      const steps = platform.locator('ol');
+      assert.equal(await download.getAttribute('aria-describedby'),await steps.getAttribute('id'));
+      assert.equal(await steps.locator('li').count(),3);
     }
     const frame = await (await landing.locator('#viewer').elementHandle()).contentFrame();
     await settled(frame);
@@ -90,7 +95,7 @@ async function run() {
     assert.equal(new URL(fresh.url()).hash,state);
     assert.equal(await image(full),expected,'shared link pixels');
     assert(await fresh.locator('#back-view').isVisible());
-    assert(await fresh.locator('nav.downloads').isHidden());
+    assert(await fresh.locator('#install').isHidden());
     const originalDocument = await full.evaluateHandle(() => document);
     for (const exit of ['button','escape']) {
       const before = new URL(full.url()).hash;

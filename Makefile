@@ -16,7 +16,7 @@ X2C := $(X2C_HOME)/bin/x2c
 .DEFAULT_GOAL := build
 PRESET := builds/palette-defaults.x
 SOURCES := mandelbrot.x palettes.x $(PRESET)
-ASSETS := default-palette.json still-embed.html still.html shared.js shared-worker.js project.js footer.js share.js palettes.js PALETTE-LICENSES.txt
+ASSETS := default-palette.json still-embed.html still.html shared.js shared-worker.js project.js footer.js share.js palettes.js
 SITE_FILES := index.html landing.css landing.js
 WEB_FILES := $(ASSETS) $(SITE_FILES) shared.html footer-ui.js footer-ui.wasm render.js render.wasm
 
@@ -29,6 +29,7 @@ $(PRESET): web/default-palette.json tools/palette-constants.py
 
 build: native web-build
 web-build: $(addprefix $(STILL_OUTPUT)/,$(ASSETS) $(SITE_FILES)) $(STILL_OUTPUT)/footer-ui.wasm $(STILL_OUTPUT)/render.wasm $(STILL_OUTPUT)/shared.html
+	@$(RM) "$(STILL_OUTPUT)/PALETTE-LICENSES.txt"
 
 web: web-build
 	python3 tools/serve.py --port "$(PORT)" --open --page still-embed.html "$(STILL_OUTPUT)"
@@ -114,9 +115,9 @@ NATIVE_SOURCES := native/workers.x navigation.x $(RENDER_SOURCES) footer.x foote
 
 .PHONY: native run
 ifeq ($(shell uname -s),Linux)
-native: builds/mset $(NOTICES)/PALETTE-LICENSES.txt
+native: builds/mset notices
 else
-native: builds/mset $(APP)/Info.plist $(NOTICES)/PALETTE-LICENSES.txt
+native: builds/mset $(APP)/Info.plist notices
 	@codesign --verify --strict builds/mset.app 2>/dev/null || codesign --force --sign - --timestamp=none builds/mset.app
 
 builds/mset: $(APP)/MacOS/mset
@@ -130,11 +131,13 @@ $(APP)/Info.plist: native/Info.plist
 	mkdir -p "$(@D)"
 	cp "$<" "$@"
 
-$(NOTICES)/PALETTE-LICENSES.txt: web/PALETTE-LICENSES.txt $(X2C_HOME)/packages/x2cui/BUNDLE.json
-	mkdir -p "$(@D)/x2c" "$(@D)/x2cui"
-	cp "$(X2C_HOME)/licenses/"* "$(@D)/x2c/"
-	cp "$(X2C_HOME)/packages/x2cui/LICENSES/"* "$(@D)/x2cui/"
-	cp "$<" "$@"
+.PHONY: notices
+notices: $(X2C_HOME)/packages/x2cui/BUNDLE.json
+	mkdir -p "$(NOTICES)/x2c" "$(NOTICES)/x2cui"
+	cp -p "$(X2C_HOME)/licenses/"* "$(NOTICES)/x2c/"
+	cp -p "$(X2C_HOME)/packages/x2cui/LICENSES/"* "$(NOTICES)/x2cui/"
+	# Drop the obsolete palette notice from incremental builds.
+	find "$(NOTICES)" -type f -name PALETTE-LICENSES.txt -delete
 
 builds/obj/native/palette-script.inc: web/palettes.js
 	mkdir -p "$(@D)"
@@ -182,6 +185,6 @@ else
 
 endif
 
-web-dist: web-build $(NOTICES)/PALETTE-LICENSES.txt
+web-dist: web-build notices
 	mkdir -p builds/dist
 	python3 tools/package-web.py "$(STILL_OUTPUT)" "$(NOTICES)" builds/dist/mset-web.zip $(WEB_FILES)

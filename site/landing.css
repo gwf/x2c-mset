@@ -14,7 +14,7 @@ h1,h2 { font-family:Georgia,"Times New Roman",serif; font-weight:normal }
 h1 { font-size:clamp(4rem,8vw,7rem); line-height:1; letter-spacing:-.075em }
 .intro p, .tools p, .guide-grid p, footer { color:var(--quiet) }
 .intro p { font-size:clamp(.9rem,1.55vw,1.1rem); line-height:1.45 }
-.downloads { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:clamp(20px,4vw,56px); margin:0 0 24px }
+.downloads { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:clamp(20px,4vw,56px); margin-top:20px }
 .downloads a { display:inline-grid; gap:2px; min-width:165px; padding:8px 16px; border:1px solid var(--accent); border-radius:4px; color:var(--ink); text-decoration:none }
 .downloads a:hover { background:var(--accent); color:var(--paper) }
 .downloads a strong { font-size:.95rem }
@@ -29,15 +29,15 @@ iframe { display:block; width:100%; height:100%; border:0 }
 .actions span { color:var(--accent); font:1rem ui-monospace,monospace }
 .actions button:disabled { opacity:.5; cursor:default }
 .actions button:enabled:hover,.actions a:hover { color:var(--accent) }
-#guide { padding:clamp(28px,4vw,52px) 0; scroll-margin-top:16px }
+#guide,#install { padding:clamp(28px,4vw,52px) 0; scroll-margin-top:16px }
+#install { border-top:1px solid var(--rule) }
 h2 { font-size:clamp(1.9rem,3vw,2.6rem); line-height:1.2; letter-spacing:-.045em }
 .guide-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:clamp(18px,4vw,64px); margin-top:20px }
 h3 { font-size:1rem; font-weight:600; margin-bottom:6px }
-.install { margin-top:10px; color:var(--quiet); font-size:.9rem }
+.install { margin:10px 0 0; padding-left:1.45em; color:var(--quiet); font-size:.9rem }
 .install strong { color:var(--ink) }
-.install ol { margin:3px 0 0; padding-left:1.45em }
-.install li + li, .install p + p { margin-top:3px }
-.install > code { display:block; margin:4px 0; color:var(--ink); overflow-wrap:anywhere }
+.install li + li { margin-top:3px }
+.install code { color:var(--ink); overflow-wrap:anywhere }
 footer { border-top:1px solid var(--rule); padding:20px 0 28px; font-size:.83rem; flex-wrap:wrap }
 @media(max-width:640px) {
   .downloads { grid-template-columns:1fr }
@@ -50,7 +50,7 @@ footer { border-top:1px solid var(--rule); padding:20px 0 28px; font-size:.83rem
 
 #back-view { display:none }
 .full-view #stage { position:fixed; inset:0; z-index:1; height:auto; border:0 }
-.full-view :is(.masthead,.intro,.downloads,.tools,#guide,footer) { display:none }
+.full-view :is(.masthead,.intro,#install,.tools,#guide,footer) { display:none }
 .full-view #back-view {
   display:block; position:absolute; top:12px; left:12px; padding:8px 12px;
   border:1px solid var(--rule); border-radius:5px; background:var(--paper);
