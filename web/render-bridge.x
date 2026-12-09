@@ -94,9 +94,10 @@ int view_accept(void) {
 }
 
 typedef struct ProjectionLayer {
-  double pixels, cols, rows, x, y, scale, step, left, top, right, bottom, sparse, id, order;
+  double pixels, cols, rows, x, y, scale, step, left, top, right, bottom, sparse, id, order, level, phases;
 } ProjectionLayer;
 static ProjectionLayer descriptors[MAX_LAYERS + 1]; // Last row is the displayed camera, outside the source stack.
+static Sampling filters[MAX_LAYERS];
 static Camera source_cameras[MAX_LAYERS + 1], destination;
 static int source_count, origin_index;
 
@@ -104,7 +105,7 @@ ProjectionLayer *view_layer_data(void) => descriptors;
 int view_origin_layer(void) => origin_index;
 unsigned view_publication(void) => raster.publication;
 int view_motion_opacity(double elapsed) => motion_opacity(elapsed);
-float *view_phases(double width, int dense, int six) => projection_phases(width, dense, six);
+float *view_phases(int slot) => filters[slot].coefficients();
 
 static ProjectionLayer describe(const SampleImage &layer) {
   int step = layer.step;
@@ -132,6 +133,15 @@ int view_cache_layers(void) {
   return source_count;
 }
 
+static Sampling ProjectionLayer.select_filter(ProjectionLayer &layer, double ratio) {
+  // The fast path always projects a retained grid during camera motion.
+  Sampling filter = projection_sampling(ratio, (int)layer.step, (int)layer.cols,
+                                        (int)layer.rows, layer.sparse, true, true);
+  layer.level = filter.level;
+  layer.phases = filter.phases;
+  return filter;
+}
+
 int view_project_layers(void) {
   Camera view = nav.camera(raster.camera.width, raster.camera.height);
   destination = view;
@@ -152,7 +162,9 @@ int view_project_layers(void) {
   int visible = 0;
   for (int i = 0; i < plan.count; i++) {
     int slot = plan.order[i];
-    if (!plan.hidden[slot]) descriptors[visible++].order = slot;
+    if (plan.hidden[slot]) continue;
+    filters[slot] = descriptors[slot].select_filter(plan.slots[slot].ratio);
+    descriptors[visible++].order = slot;
   }
   return visible;
 }

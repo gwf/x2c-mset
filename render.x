@@ -476,17 +476,40 @@ static void _reduction_phases(ReductionKernel *table, double width, double smoot
   }
 }
 
-static double _projection_smoothing(double width, bool dense, bool temporal) {
-  double t = dense ? fmin(1, fabs(1-width) / (temporal ? .25 : .20)) : 0;
-  return t*t*(3-2*t);
+// Width is the source samples covered by one destination pixel at the chosen level.
+// The phase count also identifies the coefficient table used by the GPU.
+enum { AREA_FILTER = 0, SIX_TAP_PHASES = 128, INTERPOLATION_PHASES = 256 };
+typedef struct Sampling {
+  int level, phases;
+  double width, smoothing;
+} Sampling;
+
+Sampling projection_sampling(double ratio, int step, int cols, int rows, bool sparse, bool mips, bool temporal) {
+  double width = ratio / step;
+  int level = 0;
+  while (mips && step == 1 && width >= 2 && (cols > 1 || rows > 1)) {
+    cols = (cols + 1) / 2;
+    rows = (rows + 1) / 2;
+    width *= .5;
+    level++;
+  }
+  int phases = INTERPOLATION_PHASES;
+  if (width > 2) phases = AREA_FILTER;
+  else if (temporal && step == 1 && !sparse && level == 0 && width > 1 && width < 2)
+    phases = SIX_TAP_PHASES;
+  // Motion fading supplies some smoothing. Coarse grids interpolate linearly.
+  double t = step == 1 ? fmin(1, fabs(1-width) / (temporal ? .25 : .20)) : 0;
+  return (Sampling){level, phases, width, t*t*(3-2*t)};
 }
 
 // Two rows of RGBA coefficients for the two separable texture passes.
 // Column 256 includes the last fraction before the next source pixel.
-float *projection_phases(double width, bool dense, bool six) {
+float *Sampling.coefficients(const Sampling &sampling) {
   static float weights[2][257][4];
-  double smoothing = _projection_smoothing(width, dense, true);
+  double width = sampling.width, smoothing = sampling.smoothing;
+  bool six = sampling.phases == SIX_TAP_PHASES;
   ReductionKernel table[129];
+  if (sampling.phases == AREA_FILTER) return &weights[0][0][0]; // The area shader integrates directly.
   if (six) _reduction_phases(table, width, smoothing);
   for (int p = 0; p <= 256; p++) {
     Taps t = _taps(2 + p / 256., width, 8, smoothing);
@@ -749,16 +772,19 @@ static Bounds _project_rect(const Camera &c, cui_color *pixels, SampleImage &ima
   int spacing = target ? _size_tag(target, size) : 0;
   if (spacing < 0) return (Bounds){0};
   const cui_color *colors = image.colors;
-  double width = ratio / step;
-  if (target && step == 1 && width >= 2 && _build_mips(image, cols, rows)) {
+  bool temporal = target && target.motion.overlap.right > target.motion.overlap.x;
+  Sampling sampling = projection_sampling(ratio, step, cols, rows, image.sparse, target != NULL, temporal);
+  if (sampling.level && !_build_mips(image, cols, rows))
+    sampling = projection_sampling(ratio, step, cols, rows, image.sparse, false, temporal);
+  if (sampling.level) {
     // Coordinates refer to sample centers. A reduced cell is centered halfway
     // between the first and last original samples it contains.
     const cui_color *level = image.mips;
-    while (width >= 2 && (cols > 1 || rows > 1)) {
+    for (int i = 0; i < sampling.level; i++) {
       colors = level;
       cols = (cols + 1) / 2; rows = (rows + 1) / 2;
       level += (size_t)cols * rows;
-      width *= .5; ratio *= .5; x0 = (x0 - .5) * .5; y0 = (y0 - .5) * .5;
+      ratio *= .5; x0 = (x0 - .5) * .5; y0 = (y0 - .5) * .5;
     }
   }
   size_t at = (size_t)top * c.width + left;
@@ -775,12 +801,9 @@ static Bounds _project_rect(const Camera &c, cui_color *pixels, SampleImage &ima
     }
     return painted;
   }
-  if (width <= 2) {
-    // The motion fade also suppresses flicker, so use less spatial smoothing
-    // during that transition. Coarse previews still interpolate linearly.
-    bool temporal = target && target.motion.overlap.right > target.motion.overlap.x;
-    double smoothing = _projection_smoothing(width, step == 1, temporal);
-    if (target && temporal && step == 1 && !image.sparse && colors == image.colors && width > 1 && width < 2 &&
+  double width = sampling.width, smoothing = sampling.smoothing;
+  if (sampling.phases != AREA_FILTER) {
+    if (target && sampling.phases == SIX_TAP_PHASES &&
         _reduce_rows(pixels+at, target.spacing+at, c.width, spacing, target.sample_sizes, fresh, colors,
                      cols, rows, right-left, bottom-top, x0+left*ratio, y0+top*ratio, width, smoothing)) return painted;
     if (!_resample_rows(pixels + at, target ? target.spacing + at : NULL, c.width, spacing, target ? target.sample_sizes : NULL, image.sparse, fresh, colors,

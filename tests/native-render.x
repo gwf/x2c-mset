@@ -177,6 +177,25 @@ static void _check_interrupted_preview(const MapSettings &s, const ColorRamp &ra
   _require(r.previews[0].colors && r.previews[0].camera.same_view(c), "empty pass discarded the last colored grid");
 }
 
+static void _check_projection_sampling(void) {
+  Sampling identity = projection_sampling(1, 1, 7, 3, false, true, true);
+  _require(!identity.level && identity.phases == INTERPOLATION_PHASES && !identity.smoothing, "1:1 sampling");
+  Sampling outward = projection_sampling(1.125, 1, 7, 3, false, true, true);
+  _require(!outward.level && outward.phases == SIX_TAP_PHASES && outward.smoothing == .5, "small outward motion");
+  Sampling sparse = projection_sampling(1.125, 1, 7, 3, true, true, true);
+  Sampling still = projection_sampling(1.125, 1, 7, 3, false, true, false);
+  _require(sparse.phases == INTERPOLATION_PHASES && still.phases == INTERPOLATION_PHASES &&
+           still.smoothing > outward.smoothing, "sparse and still interpolation");
+  Sampling reduced = projection_sampling(2, 1, 7, 3, false, true, true);
+  _require(reduced.level == 1 && reduced.width == 1 && reduced.phases == INTERPOLATION_PHASES, "first reduced level");
+  Sampling narrow = projection_sampling(32, 1, 1, 5, false, true, true);
+  _require(narrow.level == 3 && narrow.width == 4 && narrow.phases == AREA_FILTER, "last level of an odd grid");
+  Sampling coarse = projection_sampling(12, 4, 7, 3, false, true, true);
+  Sampling base = projection_sampling(3, 1, 7, 3, false, false, true);
+  _require(!coarse.level && coarse.phases == AREA_FILTER && !coarse.smoothing &&
+           !base.level && base.phases == AREA_FILTER, "area filtering without reduced levels");
+}
+
 static void _check_minification(void) {
   Camera src = {.width = 32, .height = 32, .scale = 1};
   cui_color stripes[32 * 32], result[4 * 4] = {0};
@@ -598,6 +617,7 @@ int main(int argc, char **argv) {
   _check_workers(s, ramp);
   _check_deep_backdrop(s, ramp);
   _check_interrupted_preview(s, ramp);
+  _check_projection_sampling();
   _check_minification();
   _check_outward_detail(s, ramp);
   _check_magnification();

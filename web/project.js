@@ -121,8 +121,9 @@ export function createProjector(core) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, image ? framebuffer : null);
     if (image) gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, image, 0);
   }
+  const layerStride = 16; // Doubles per ProjectionLayer in render-bridge.x.
   function descriptors(count) {
-    return new Float64Array(core.HEAPU8.buffer, Number(core._view_layer_data()), count * 14);
+    return new Float64Array(core.HEAPU8.buffer, Number(core._view_layer_data()), count * layerStride);
   }
   function reset() {
     for (const image of images) gl.deleteTexture(image.texture);
@@ -146,7 +147,7 @@ export function createProjector(core) {
     images.length = 0;
     origin = core._view_origin_layer();
     for (let i = 0; i < count; i++) {
-      const row = data.subarray(14*i), id = row[12];
+      const row = data.subarray(layerStride*i), id = row[12];
       const image = old.get(id) ?? upload(row);
       if (!image) break;
       old.delete(id);
@@ -221,15 +222,15 @@ export function createProjector(core) {
     }
     gl.enable(gl.SCISSOR_TEST);
     for (let i = 0; i < visible; i++) {
-      const slot = data[14*i+13], im = images[slot];
-      const [, w, h, x, y, size] = data.subarray(14*slot);
-      const [left, top, right, bottom] = data.subarray(14*slot+7);
-      const level = im.step === 1 ? Math.max(0, Math.floor(Math.log2(1/size))) : 0, factor = 2**level;
-      // Very wide box integrals and odd mip chains use the software projector.
-      if (w % factor || h % factor || (im.step !== 1 && 1/size > 8)) return false;
-      const scale = size * factor, six = !im.sparse && im.step === 1 && !level && scale < 1 && scale > .5;
-      const area = 1/scale > 2;
-      const ptr = Number(core._view_phases(Math.min(2,1/scale), +(im.step === 1), +six));
+      const slot = data[layerStride*i+13], im = images[slot];
+      const [, w, h, x, y, size] = data.subarray(layerStride*slot);
+      const [left, top, right, bottom] = data.subarray(layerStride*slot+7);
+      const [level, phases] = data.subarray(layerStride*slot+14);
+      const factor = 2**level, scale = size * factor;
+      // WebGL mipmaps round odd dimensions down. The software mipmaps round up.
+      // Wide area integrals also use the software projector.
+      if (w % factor || h % factor || 1/scale > 8) return false;
+      const ptr = Number(core._view_phases(slot));
       bind(1, grid);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 257, 2, 0, gl.RGBA, gl.FLOAT,
         new Float32Array(core.HEAPU8.buffer, ptr, 257*8));
@@ -242,7 +243,7 @@ export function createProjector(core) {
         gl.useProgram(pass.id);
         bind(0, across ? im.texture : scratch);
         gl.uniform1i(pass.u.level, across ? level : 0);
-        gl.uniform4f(pass.u.box, x, y, scale, area ? 0 : six ? 128 : 256);
+        gl.uniform4f(pass.u.box, x, y, scale, phases);
         gl.uniform2f(pass.u.dims, w/factor, h/factor);
         if (!across && im.sparse) {
           gl.enable(gl.BLEND);
@@ -255,7 +256,7 @@ export function createProjector(core) {
     }
     // Retain the unblended frame. Feeding the displayed fade back through this
     // pass would resample every earlier blur and viewport edge on a reversal.
-    const j = 14*images.length, x = data[j+3], y = data[j+4], scale = data[j+5];
+    const j = layerStride*images.length, x = data[j+3], y = data[j+4], scale = data[j+5];
     const ratio = last ? scale / last.scale : scale;
     transition = {
       image: frames[index], previous,
