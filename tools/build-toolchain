@@ -10,7 +10,7 @@ prefix=$(cd "$1" && pwd)
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/mset-toolchain.XXXXXX")
 echo "Building in $scratch"
 git -C "$scratch" init -q
-git -C "$scratch" fetch -q --depth=1 https://github.com/gwf/x2c.git ffb6a978257f39f21ea64f4d5553a49acf72f34c
+git -C "$scratch" fetch -q --depth=1 https://github.com/gwf/x2c.git 9f18f2bf3064c9dba3cbef041602560394dfe8a0
 git -C "$scratch" checkout -q --detach FETCH_HEAD
 cd "$scratch"
 export X2C_CACHE_DIR="$scratch/cache"
