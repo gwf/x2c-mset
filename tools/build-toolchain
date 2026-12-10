@@ -10,27 +10,13 @@ prefix=$(cd "$1" && pwd)
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/mset-toolchain.XXXXXX")
 echo "Building in $scratch"
 git -C "$scratch" init -q
-git -C "$scratch" fetch -q --depth=1 https://github.com/gwf/x2c.git dc79240c51daa27ecd445f3e06abdd2cde8562e6
+git -C "$scratch" fetch -q --depth=1 https://github.com/gwf/x2c.git a3f427d17dfda2029fc1366ed3ad59066e4d057b
 git -C "$scratch" checkout -q --detach FETCH_HEAD
 cd "$scratch"
 export X2C_CACHE_DIR="$scratch/cache"
 export EM_CACHE="$scratch/em-cache"
 make build-safe
 make install PREFIX="$prefix"
-if [ "$(uname -s)" = Linux ]; then
-    # GNU patch rejects an asymmetric context hunk in the pinned hover-help patch.
-    # git apply checks every context line against the same pinned source.
-    python3 - <<'MANIFEST'
-import json
-from pathlib import Path
-path = Path("packages/x2cui/dependency.json")
-manifest = json.loads(path.read_text())
-for step in manifest["steps"]:
-    if step["argv"][:3] == ["patch", "-p1", "-i"]:
-        step["argv"] = ["git", "apply", step["argv"][3]]
-path.write_text(json.dumps(manifest, indent=2) + "\n")
-MANIFEST
-fi
 make -C packages/x2cui X2C="$prefix/bin/x2c" bundle
 "$prefix/bin/x2c" install packages/x2cui/builds/bundle/x2cui-native.tar.gz
 if [ "$#" -eq 1 ]; then

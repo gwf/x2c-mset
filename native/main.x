@@ -1,8 +1,10 @@
-import "x2cui" with App, Ui;
+import "x2cui" with App, AppMenu, Ui;
 #include "../palette-generator.x"
 #include "../navigation.x"
 #include "workers.x"
 #include <stdio.h>
+#include <string.h>
+#include "app-identity.h"
 #include <stdlib.h>
 #include "../canvas.x"
 #include "host.h"
@@ -23,8 +25,12 @@ typedef struct Explorer {
   Navigation nav;
 } Explorer;
 
-int main(void) {
-  App app = auto App.open(title: "mset", width: 768, height: 512, min_width: 320, min_height: 240,
+int main(int argc, char **argv) {
+  if (argc == 2 && !strcmp(argv[1], "--version")) {
+    printf("%s %s\n", APP_NAME, APP_VERSION);
+    return 0;
+  }
+  App app = auto App.open(title: APP_NAME, app_id: APP_ID, width: 768, height: 512, min_width: 320, min_height: 240,
                           hidden: getenv("CUI_SCREENSHOT") != NULL);
   app.set_title_visible(false);
   Ui ui = app.ui();
@@ -42,7 +48,14 @@ int main(void) {
   defer viewer.workers.close();
   defer ui.image_destroy(viewer.texture);
 
-  while (app.frame()) {
+  // Cocoa supplies the system app menu. The Linux viewer keeps its full-canvas
+  // layout and its existing About controls in the footer.
+  auto AppMenu menu = NULL;
+#ifdef __APPLE__
+  menu = AppMenu.open(app, APP_NAME, APP_VERSION, false);
+#endif
+  while (menu ? menu.frame() : app.frame()) {
+    if (menu) menu.draw();
     if (!_draw_frame(viewer)) return 1;
   }
   return 0;

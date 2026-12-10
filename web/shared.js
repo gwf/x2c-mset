@@ -1,3 +1,5 @@
+import {showAppFailure} from './app-support.js';
+import {appIdentity} from './app-identity.js';
 import {createProjector} from './project.js';
 import createRenderer from './render.js';
 import {mountFooter, initialColors} from './footer.js';
@@ -9,11 +11,14 @@ const params = new URLSearchParams(location.search);
 if (parent !== window) viewport.classList.add('embedded');
 else if (params.has('page')) viewport.classList.add('page');
 if (params.has('fullscreen')) viewport.classList.add('expanded');
-const core = await createRenderer().catch(error => {
-  document.getElementById('viewer-error').textContent =
-    'The viewer could not start. Try reloading in a current version of Chrome with WebAssembly enabled.';
-  throw error;
-});
+function report(message, cause) {
+  showAppFailure(document.getElementById('viewer-error'), appIdentity, message, cause);
+}
+const core = await createRenderer({onAbort: reason => report('The viewer stopped.', reason)})
+  .catch(error => {
+    report('The viewer could not start. Try reloading in a current version of Chrome with WebAssembly enabled.', error);
+    throw error;
+  });
 let projector, projecting = false, newPass = false, cachedDraws = 0;
 if (!params.has('software')) {
   try { projector = createProjector(core); }
@@ -103,7 +108,7 @@ function dispatch() {
 function fail(error) {
   failed = true;
   pool.forEach(slot => slot.worker.terminate());
-  document.querySelector('#viewer-error').textContent = error.message;
+  report(error.message, error);
 }
 
 for (let i = 0; i < Math.min(6, navigator.hardwareConcurrency || 1); i++) {
