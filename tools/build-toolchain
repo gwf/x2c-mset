@@ -28,6 +28,13 @@ if [ "$#" -eq 1 ]; then
     cp -R "$cui/include" "$prefix/packages/x2cui/wasm/"
     cp "$cui/lib/libcui.a" packages/x2cui/builds/web/libx2cui.a "$prefix/packages/x2cui/wasm/lib/"
 fi
+if [ "${GPU:-0}" = 1 ]; then
+    target=stage
+    if [ "$#" -eq 2 ]; then target=native-stage; fi
+    make -C packages/gpu "$target" PREFIX="$prefix" X2C="$prefix/bin/x2c" \
+        WASM_RUNTIME="$prefix/lib/wasm/libx2c.a"
+    make -C packages/gpu/cui "$target" PREFIX="$prefix"
+fi
 cd /
 rm -rf "$scratch"
 echo "Installed mset toolchain in $prefix"

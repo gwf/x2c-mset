@@ -29,6 +29,23 @@ On macOS, `make native` builds `builds/mset.app` and the command-line entry poin
 
 On Linux, `make native` builds `builds/mset` and `make native-dist` produces the installable Debian package.
 
+### Preview GPU rendering
+
+Use the matching x2c toolchain with `gpu` and its CUI adapter installed.
+To include them in a fresh toolchain, run `GPU=1 tools/build-toolchain`
+with the installation path. Use that path as `X2C_HOME`.
+
+```sh
+make GPU=1 native web-build
+MSET_GPU=1 builds/mset
+python3 tools/serve.py --port 4416 builds/viewer
+```
+
+Open `shared.html?gpu&page` in Chrome with WebGPU and Memory64. The GPU
+viewer caches the settled palette indices and applies brightness and
+saturation changes on the GPU. PNG export copies the visible fractal.
+The regular viewer launches with the existing renderer.
+
 ### Share a view
 
 A copied link or iframe carries the camera coordinates, magnification, and palette settings. The web viewer uses its current URL. Downloaded native apps share through `https://flake.org/apps/mset/`. When launched with `make run`, the native app shares through the local server. Local links work on the same machine while the server is running.
