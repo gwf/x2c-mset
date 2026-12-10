@@ -1,5 +1,6 @@
 // One instance owns the raster. Each worker instance uses only the job buffer.
 #include "../navigation.x"
+#include "../palette-generator.x"
 
 static Raster raster;
 static Navigation nav;
@@ -53,11 +54,15 @@ double view_slider(void) => log(nav.zoom) / log(nav.max_zoom(raster.camera.width
 
 cui_color *view_colors(void) => ramp.colors;
 float *view_positions(void) => ramp.positions;
-void view_palette(int count, int rotation, int cycles, int saturation, int brightness) {
+bool view_palette(unsigned seed, int rotation, int stops, int cycles, int saturation, int contrast, int brightness) {
+  MapSettings next = {.seed = seed, .rotation = rotation, .stops = stops, .cycles = cycles,
+                      .saturation = saturation, .contrast = contrast, .brightness = brightness};
+  bool changed = !ramp.count || seed != settings.seed || stops != settings.stops || contrast != settings.contrast;
+  if (changed && !ramp.generate(next)) return false;
+  settings = next;
   ramp.indexed = &indexed;
-  ramp.count = count;
-  settings = (MapSettings){.rotation = rotation, .cycles = cycles, .saturation = saturation, .brightness = brightness};
   raster.recolor(settings, ramp);
+  return true;
 }
 void view_adjust(int saturation, int brightness) {
   settings.saturation = saturation;

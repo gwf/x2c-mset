@@ -3,8 +3,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-bool mset_palette(unsigned seed, unsigned count, unsigned contrast,
-                  unsigned char *colors, float *positions);
 typedef void (*mset_pinch_fn)(void *user, double x, double y, double factor, bool begin, bool end);
 void *mset_install_pinch(void *window, mset_pinch_fn pinch, void *user);
 void mset_remove_pinch(void *monitor);

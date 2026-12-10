@@ -1,6 +1,6 @@
 // Exercise the Wasm viewer and compare its rendered pixels with native.
 const assert = require('node:assert/strict');
-const {spawn} = require('node:child_process');
+const {spawn, execFileSync} = require('node:child_process');
 const {createHash} = require('node:crypto');
 const fs = require('node:fs/promises');
 const {once} = require('node:events');
@@ -19,20 +19,44 @@ async function digest(page) {
   });
 }
 
+// Each reference contains the old viewer's RGBA bytes and little-endian binary32 positions.
+async function checkSeededPalettes(page) {
+  const rows = (await fs.readFile('tests/palette-stops.txt', 'utf8')).trim().split('\n').map(row => row.split(' '));
+  const inputs = rows.map(row => row.slice(0, 3).map(Number));
+  const native = execFileSync('builds/checks/native-render', ['--palette-stops'], {
+    input: inputs.map(input => input.join(' ')).join('\n') + '\n',
+  });
+  const wasm = await page.evaluate(async inputs => {
+    const {default: createRenderer} = await import('./render.js');
+    const core = await createRenderer();
+    return inputs.map(([seed, count, contrast]) => {
+      if (!core._view_palette(seed, 0, count, 1, 100, contrast, 100)) throw Error('Could not generate palette');
+      const hex = address => Array.from(core.HEAPU8.subarray(Number(address), Number(address) + 4 * count),
+        byte => byte.toString(16).padStart(2, '0')).join('');
+      return hex(core._view_colors()) + hex(core._view_positions());
+    });
+  }, inputs);
+  let offset = 0;
+  rows.forEach(([seed, count, contrast, colors, positions], i) => {
+    const end = offset + 8 * Number(count);
+    const label = [seed, count, contrast].join(',');
+    assert.equal(native.toString('hex', offset, end), colors + positions, 'native palette ' + label);
+    assert.equal(wasm[i], colors + positions, 'Wasm palette ' + label);
+    offset = end;
+  });
+  assert.equal(native.length, offset);
+}
+
 // Replay the native interrupted passes through the shipped Wasm wheel and worker exports.
 async function checkTwoWheels(page) {
   const native = await fs.readFile('builds/checks/two-wheels.rgba');
   const actual = await page.evaluate(async () => {
     const {default: createRenderer} = await import('./render.js');
-    const {paletteWithStops} = await import('./palettes.js');
     const p = await (await fetch('./default-palette.json')).json();
-    const palette = paletteWithStops(p.seed, p.stops, p.contrast);
     const hashes = [];
     async function start() {
       const core = await createRenderer();
-      core.HEAPU8.set(palette.colors, Number(core._view_colors()));
-      new Float32Array(core.HEAPU8.buffer, Number(core._view_positions()), p.stops).set(palette.positions);
-      core._view_palette(p.stops, p.rotation, p.cycles, p.saturation, p.brightness);
+      core._view_palette(p.seed, p.rotation, p.stops, p.cycles, p.saturation, p.contrast, p.brightness);
       core._view_seek(-.5468087837409003, .5534959793891939, 538424.9067286028);
       core._view_frame(320, 240);
       return core;
@@ -116,6 +140,7 @@ async function main() {
       assert(Number(new URLSearchParams(new URL(host.url()).hash.slice(1)).get('view').split(',')[2]) > 16);
     } finally { await host.close(); }
     await require('./palette-pixels.cjs').checkDialPixels(browser, root + 'still.html');
+    await checkSeededPalettes(page);
     await checkTwoWheels(page);
     await checkCachedProjection(browser, root + 'shared.html');
     const first = await digest(page);

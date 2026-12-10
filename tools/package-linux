@@ -16,7 +16,7 @@ Section: graphics
 Priority: optional
 Architecture: $arch
 Maintainer: Gary William Flake <489848+gwf@users.noreply.github.com>
-Depends: libc6 (>= 2.39), libjavascriptcoregtk-4.1-0, libglib2.0-0t64, libx11-6, libgl1, zenity, xdg-utils
+Depends: libc6 (>= 2.39), libglib2.0-0t64, libx11-6, libgl1, zenity, xdg-utils
 Homepage: https://flake.org/apps/mset/
 Description: Interactive Mandelbrot explorer
  Pan, zoom, adjust palettes, and share or export the current view.

@@ -1,10 +1,11 @@
 // Check native scheduling against a single pass of the shared numerical kernel.
 import "x2cui" with Offscreen, Ui;
 #include "../canvas.x"
-#include "../native/palette.x"
+#include "../palette-generator.x"
 #include "../native/workers.x"
 #include "../navigation.x"
 #include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 
 static void _require(bool condition, const char *message) {
@@ -605,7 +606,22 @@ static void _two_wheels(const char *path, const MapSettings &s, const ColorRamp 
   _require(out.close() == 0, "could not close two-wheel fixture");
 }
 
+// Emit each requested ramp as RGBA bytes followed by binary32 stop positions.
+static int _write_palette_stops(void) {
+  MapSettings settings = {0};
+  ColorRamp ramp = {0};
+  int fields;
+  while ((fields = scanf("%u %u %u", &settings.seed, &settings.stops, &settings.contrast)) == 3) {
+    _require(ramp.generate(settings), "could not generate requested palette");
+    size_t count = ramp.count;
+    _require(fwrite(ramp.colors, sizeof ramp.colors[0], count, stdout) == count, "could not write stop colors");
+    _require(fwrite(ramp.positions, sizeof ramp.positions[0], count, stdout) == count, "could not write positions");
+  }
+  return fields == EOF && !ferror(stdin) && !fflush(stdout) ? 0 : 1;
+}
+
 int main(int argc, char **argv) {
+  if (argc == 2 && !strcmp(argv[1], "--palette-stops")) return _write_palette_stops();
   _require(argc >= 2 && argc <= 7, "expected native render output and optional filtered, home, motion, two-wheel and dial fixtures");
   Raster r = {0};
   defer r.close();

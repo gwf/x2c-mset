@@ -1,7 +1,6 @@
 import {viewerURL, embedMarkup} from './share.js';
 import defaultPalette from './default-palette.json' with {type: 'json'};
 import createFooter from './footer-ui.js';
-import {paletteWithStops} from './palettes.js';
 
 // Order matches the x2cui action IDs in footer-ui.x. Native inputs supply
 // browser accessibility and invoke the viewer's existing navigation handlers.
@@ -30,7 +29,7 @@ const initialValues = sharedPalette ?? [defaultPalette.seed, defaultPalette.rota
 
 export function initialColors() { return initialValues.join(','); }
 
-export async function mountFooter(viewport, setPalette, setDepth, viewFragment, zoomView, beginMove, moveView) {
+export async function mountFooter(viewport, setPalette, readRamp, setDepth, viewFragment, zoomView, beginMove, moveView) {
   const byId = id => document.getElementById(id);
   const overlay = byId('controls-overlay'), canvas = viewport.querySelector('canvas');
   const elements = names.map(name => name === 'depth' ? viewport.querySelector('.zoom-slider') : byId(name));
@@ -49,9 +48,10 @@ export async function mountFooter(viewport, setPalette, setDepth, viewFragment, 
   function refreshPalette() {
     const settings = paletteSettings(wasm);
     const [seed, angle, stops, saturation, contrast, brightness, index, cycles] = settings;
+    setPalette(paletteFields.map(([i]) => settings[i]).join(','));
     const key = [seed, stops, contrast].join('/');
     if (key !== paletteKey) {
-      const {colors, positions} = paletteWithStops(seed, stops, contrast);
+      const {colors, positions} = readRamp(stops);
       wasm.HEAPU8.set(colors, Number(wasm._footer_colors()));
       new Float32Array(wasm.HEAPU8.buffer, Number(wasm._footer_positions()), positions.length).set(positions);
       wasm._footer_set_ramp_count(positions.length);
@@ -60,8 +60,6 @@ export async function mountFooter(viewport, setPalette, setDepth, viewFragment, 
     byId('previous').disabled = index === 0;
     const dialValues = [angle, stops, cycles, angle, saturation, contrast, brightness];
     paletteNames.forEach((name,i) => { byId(name).value = dialValues[i]; });
-    const values = paletteFields.map(([i]) => settings[i]);
-    setPalette(values.join(','));
   }
   function refresh() {
     const view = [depth.valueAsNumber,

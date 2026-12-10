@@ -16,7 +16,7 @@ X2C := $(X2C_HOME)/bin/x2c
 .DEFAULT_GOAL := build
 PRESET := builds/palette-defaults.x
 SOURCES := mandelbrot.x palettes.x $(PRESET)
-ASSETS := default-palette.json still-embed.html still.html shared.js shared-worker.js project.js footer.js share.js palettes.js
+ASSETS := default-palette.json still-embed.html still.html shared.js shared-worker.js project.js footer.js share.js
 SITE_FILES := index.html landing.css landing.js
 WEB_FILES := $(ASSETS) $(SITE_FILES) shared.html footer-ui.js footer-ui.wasm render.js render.wasm
 
@@ -29,7 +29,7 @@ $(PRESET): web/default-palette.json tools/palette-constants.py
 
 build: native web-build
 web-build: $(addprefix $(STILL_OUTPUT)/,$(ASSETS) $(SITE_FILES)) $(STILL_OUTPUT)/footer-ui.wasm $(STILL_OUTPUT)/render.wasm $(STILL_OUTPUT)/shared.html
-	@$(RM) "$(STILL_OUTPUT)/PALETTE-LICENSES.txt"
+	@$(RM) "$(STILL_OUTPUT)/PALETTE-LICENSES.txt" "$(STILL_OUTPUT)/palettes.js"
 
 web: web-build
 	python3 tools/serve.py --port "$(PORT)" --open --page still-embed.html "$(STILL_OUTPUT)"
@@ -45,7 +45,7 @@ $(addprefix $(STILL_OUTPUT)/,$(SITE_FILES)): $(STILL_OUTPUT)/%: site/%
 	mkdir -p "$(STILL_OUTPUT)"
 	cp "$<" "$@"
 
-WEB_RENDER_SOURCES := web/render-bridge.x navigation.x render.x $(SOURCES)
+WEB_RENDER_SOURCES := web/render-bridge.x palette-generator.x navigation.x render.x $(SOURCES)
 WEB_RENDER_EXPORTS := _view_motion_opacity,_view_take_margin,_view_publication,_view_layer_data,_view_project_layers,_view_cache_layers,_view_origin_layer,_view_phases,_view_seek,_view_frame,_view_begin_move,_view_move,_view_scroll,_view_depth,_view_zoom,_view_real,_view_imaginary,_view_slider,_view_colors,_view_positions,_view_palette,_view_adjust,_view_apply_adjustment,_view_color_keys,_view_color_table,_view_table_rows,_view_pixels,_view_present,_view_fading,_view_step,_view_covered,_view_preview_ready,_view_points,_view_jobs,_view_take,_view_run,_view_accept
 $(STILL_OUTPUT)/shared.html: web/still.html
 	mkdir -p "$(@D)"
@@ -93,24 +93,21 @@ check-footer-shots: footer-shots
 	  cmp "$$reference" "builds/footer-shots/$${reference##*/}" || exit 1; done
 
 APP := builds/mset.app/Contents
-VERSION ?= 0.2.0
+VERSION ?= 0.2.6
 ifeq ($(shell uname -s),Linux)
 NATIVE_BIN := builds/mset
 PLATFORM_OBJ := builds/obj/native/linux.o
-JSC_CFLAGS := $(shell pkg-config --cflags javascriptcoregtk-4.1)
-HOST_LIBS := $(shell pkg-config --libs gio-2.0 javascriptcoregtk-4.1 x11)
+HOST_LIBS := $(shell pkg-config --libs gio-2.0 x11)
 NOTICES := builds/licenses
 else
 NATIVE_BIN := $(APP)/MacOS/mset
 PLATFORM_OBJ := builds/obj/native/mac.o
-HOST_LIBS := -framework JavaScriptCore
 NOTICES := $(APP)/Resources/licenses
 endif
-HOST_OBJECTS := $(PLATFORM_OBJ) builds/obj/native/palette-host.o
 
 # Wasm rounds multiply and add separately in the orbit iteration.
 NATIVE_FLAGS := -O2 -Xcc -ffp-contract=off -I "$(NATIVE_CUI)" --c-include-dir "$(NATIVE_CUI)" --c-include-dir "$(CURDIR)/native"
-RENDER_SOURCES := native/palette.x render.x $(SOURCES)
+RENDER_SOURCES := palette-generator.x render.x $(SOURCES)
 NATIVE_SOURCES := native/workers.x navigation.x $(RENDER_SOURCES) canvas.x footer.x footer-ui.x
 
 .PHONY: native run
@@ -139,34 +136,27 @@ notices: $(X2C_HOME)/packages/x2cui/BUNDLE.json
 	# Drop the obsolete palette notice from incremental builds.
 	find "$(NOTICES)" -type f -name PALETTE-LICENSES.txt -delete
 
-builds/obj/native/palette-script.inc: web/palettes.js
-	mkdir -p "$(@D)"
-	sed 's/^export //' "$<" | xxd -i > "$@"
-
-builds/obj/native/palette-host.o: native/palette-host.c native/host.h builds/obj/native/palette-script.inc
-	$(CC) -O2 -I builds/obj/native $(JSC_CFLAGS) -c "$<" -o "$@"
-
 builds/obj/native/linux.o: native/linux.c native/host.h
 	mkdir -p "$(@D)"
 	$(CC) -O2 -I "$(NATIVE_CUI)" $(shell pkg-config --cflags gio-2.0) -c "$<" -o "$@"
 
 builds/obj/native/mac.o: native/mac.m native/host.h
 	mkdir -p "$(@D)"
-	$(CC) -O2 -fobjc-arc -I builds/obj/native -c "$<" -o "$@"
+	$(CC) -O2 -fobjc-arc -c "$<" -o "$@"
 
-$(NATIVE_BIN): native/main.x $(NATIVE_SOURCES) native/host.h $(HOST_OBJECTS) Makefile
+$(NATIVE_BIN): native/main.x $(NATIVE_SOURCES) native/host.h $(PLATFORM_OBJ) Makefile
 	mkdir -p "$(@D)"
 	"$(X2C)" build $(NATIVE_FLAGS) --build-dir builds/obj/native/app --output "$@" \
-	  native/main.x $(NATIVE_SOURCES) $(HOST_OBJECTS) $(HOST_LIBS)
+	  native/main.x $(NATIVE_SOURCES) $(PLATFORM_OBJ) $(HOST_LIBS)
 
 .PHONY: check-native
 check-native: builds/checks/native-render
 	"$<" builds/checks/native.rgba builds/checks/native-filtered.rgba builds/checks/home.rgba builds/checks/motion.rgba builds/checks/two-wheels.rgba builds/checks/dials.rgba
 
-builds/checks/native-render: tests/native-render.x $(NATIVE_SOURCES) $(HOST_OBJECTS) Makefile
+builds/checks/native-render: tests/native-render.x $(NATIVE_SOURCES) $(PLATFORM_OBJ) Makefile
 	mkdir -p "$(@D)"
 	"$(X2C)" build $(NATIVE_FLAGS) --build-dir builds/obj/native/check --output "$@" \
-	  tests/native-render.x $(NATIVE_SOURCES) $(HOST_OBJECTS) $(HOST_LIBS)
+	  tests/native-render.x $(NATIVE_SOURCES) $(PLATFORM_OBJ) $(HOST_LIBS)
 
 
 .PHONY: check dist native-dist web-dist

@@ -1,4 +1,4 @@
-// The browser writes its generated colors and stop positions into Wasm memory.
+// The controls display a copy of the renderer's generated palette.
 #include "../canvas.x"
 
 static ColorRamp ramp;

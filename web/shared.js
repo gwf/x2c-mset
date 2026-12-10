@@ -1,7 +1,6 @@
 import {createProjector} from './project.js';
 import createRenderer from './render.js';
 import {mountFooter, initialColors} from './footer.js';
-import {paletteWithStops} from './palettes.js';
 
 const canvas = document.querySelector('canvas'), viewport = canvas.closest('main');
 const slider = document.querySelector('.zoom-slider');
@@ -145,6 +144,13 @@ function applyAdjustment() {
   core._view_apply_adjustment();
   projector?.reset();
 }
+function readRamp(stops) {
+  const memory = core.HEAPU8.buffer;
+  return {
+    colors: new Uint8Array(memory, Number(core._view_colors()), stops * 4),
+    positions: new Float32Array(memory, Number(core._view_positions()), stops),
+  };
+}
 function paletteChanged(values) {
   if (values === colors) return;
   if (projecting) update();
@@ -162,10 +168,8 @@ function paletteChanged(values) {
     paint();
   } else {
     colorKey = key;
-    const ramp = paletteWithStops(seed, stops, contrast);
-    core.HEAPU8.set(ramp.colors, Number(core._view_colors()));
-    new Float32Array(core.HEAPU8.buffer, Number(core._view_positions()), stops).set(ramp.positions);
-    core._view_palette(stops, rotation, cycles, saturation, brightness);
+    if (!core._view_palette(seed, rotation, stops, cycles, saturation, contrast, brightness))
+      throw Error('Could not generate the palette.');
   }
   adjustedDisplay = false;
   projector?.reset();
@@ -262,7 +266,7 @@ paletteChanged(initialColors());
 resize();
 new ResizeObserver(resize).observe(canvas);
 window.onhashchange = () => location.reload();
-controls = await mountFooter(viewport, paletteChanged, setDepth, fragment, zoomView, beginMove, moveView);
+controls = await mountFooter(viewport, paletteChanged, readRamp, setDepth, fragment, zoomView, beginMove, moveView);
 if (window.frameElement) parent.postMessage({snapshotReady:true}, location.origin);
 if (params.has('test')) window.sharedViewer = {
   seek(x,y,z) { core._view_seek(x,y,z); update(); },

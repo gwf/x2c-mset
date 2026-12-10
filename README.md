@@ -25,7 +25,7 @@ With the toolchain installed, run either command from the repository root.
 
 On macOS, `make native` builds `builds/mset.app` and the command-line entry point `builds/mset`. Native refinement uses up to two sampling batches while the camera moves. After 50 ms without a camera change, it can use one batch per available logical core.
 
-`make web-build` writes the static viewer to `builds/viewer/`. Serve this directory over HTTP. Its index opens the landing page. Open `still-embed.html` for the resizable viewer. Native and Wasm use the same x2c renderer for sampling, refinement, and palette arithmetic. Chrome caches settled palette indices on the GPU for brightness and saturation changes. Open `?full` for the full-page view. Back to mset or Escape returns to the guide with the current camera and palette. The viewer uses WebAssembly Memory64, Web Workers, and WebGL 2. We test with Chrome.
+`make web-build` writes the static viewer to `builds/viewer/`. Serve this directory over HTTP. Its index opens the landing page. Open `still-embed.html` for the resizable viewer. Native and Wasm use the same x2c renderer for sampling, refinement, seeded palette generation, and palette arithmetic. Chrome caches settled palette indices on the GPU for brightness and saturation changes. Open `?full` for the full-page view. Back to mset or Escape returns to the guide with the current camera and palette. The viewer uses WebAssembly Memory64, Web Workers, and WebGL 2. We test with Chrome.
 
 On Linux, `make native` builds `builds/mset` and `make native-dist` produces the installable Debian package.
 
@@ -47,7 +47,7 @@ export X2C_HOME="$PWD/builds/toolchain"
 make web
 ```
 
-For a native-only Ubuntu 24.04 build, install `build-essential clang cmake git curl python3 pkg-config xxd libgl-dev libx11-dev libjavascriptcoregtk-4.1-dev`. Run `tools/build-toolchain "$PWD/builds/toolchain" --native-only`, set `X2C_HOME` to that directory, and run `make native-dist`.
+For a native-only Ubuntu 24.04 build, install `build-essential clang cmake git curl python3 pkg-config libgl-dev libx11-dev libglib2.0-dev`. Run `tools/build-toolchain "$PWD/builds/toolchain" --native-only`, set `X2C_HOME` to that directory, and run `make native-dist`.
 
 The setup script builds x2c and both x2cui targets from x2c revision `dc79240c51daa27ecd445f3e06abdd2cde8562e6`. The x2cui dependency manifest pins CUI at `532c9c23fcbc`. Use a new destination directory for each install. No sibling source checkout is required.
 

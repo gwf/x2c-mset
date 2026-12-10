@@ -1,5 +1,5 @@
 import "x2cui" with App, Ui;
-#include "palette.x"
+#include "../palette-generator.x"
 #include "../navigation.x"
 #include "workers.x"
 #include <stdio.h>
