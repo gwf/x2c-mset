@@ -188,7 +188,7 @@ async function probe(browser, origin, ratio) {
     await frame.waitForFunction(() => document.getElementById('knobs').hidden);
     assert.equal(await value(),outside);
     await click('info');
-    const card = frame.locator('#about');
+    const card = frame.getByRole('region', {name:'Help & Share'});
     assert.equal(await card.getByRole('button').count(),4);
     await frame.locator('#repo-link').evaluate(link => link.addEventListener('click', event => {
       event.preventDefault();
@@ -200,7 +200,7 @@ async function probe(browser, origin, ratio) {
     assert.equal(await frame.locator('#x2c-link').getAttribute('href'),'https://x2c-lang.dev');
     await page.mouse.move(...await point('copy-link')); assert.equal(await cursor(),'pointer');
     await page.keyboard.press('Escape');
-    await frame.waitForFunction(() => document.getElementById('about').hidden);
+    await frame.waitForFunction(() => document.getElementById('help-share').hidden);
     await page.mouse.move(300,canvas.y+canvas.height-3);
     await page.mouse.move(...await point('next')); assert.equal(await cursor(),'pointer');
     await click('next'); await click('previous');

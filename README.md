@@ -6,7 +6,7 @@ Explore the Mandelbrot set on macOS, on Linux, or in a browser. Each viewer open
 
 [![Mandelbrot set in the mset viewer](docs/viewer.png)](https://flake.org/apps/mset/)
 
-[Open the live viewer and quick guide](https://flake.org/apps/mset/). Choose **Download snapshot** below the viewer to save the current view as a PNG. Inside **About**, choose **Copy link** to share a full-page view or **Copy embed** to put the interactive viewer on another website.
+[Open the live viewer and quick guide](https://flake.org/apps/mset/). Choose **Download snapshot** below the viewer to save the current view as a PNG. Inside **Help & Share**, choose **Copy link** to share a full-page view or **Copy embed** to put the interactive viewer on another website.
 
 ## Run a download
 
@@ -14,7 +14,7 @@ Explore the Mandelbrot set on macOS, on Linux, or in a browser. Each viewer open
 - **Linux.** On Ubuntu 24.04 x86-64, run `sudo apt install ./mset-linux-amd64.deb` to install the app and its dependencies. Start **mset** from the app menu or run `mset` in a terminal. The viewer uses X11 and can run under XWayland. Drag to pan and scroll to zoom.
 - **Browser.** To run the web package locally, unzip `mset-web.zip` and run `python3 serve.py --open` in the extracted directory.
 
-On macOS choose **mset → Check for Updates…**. On Ubuntu open **About → Check for Updates…**. Choose **Install Update** to install the release from flake.org. Reopen mset to use the new version.
+On macOS and Ubuntu, choose **mset → Check for Updates…**. Choose **Install Update** to install the release from flake.org. Reopen mset to use the new version.
 
 ## Run from source
 
@@ -76,7 +76,7 @@ make web
 
 For a native-only Ubuntu 24.04 build, install `build-essential clang cmake git curl python3 pkg-config libgl-dev libx11-dev libglib2.0-dev`. Run `tools/build-toolchain "$PWD/builds/toolchain" --native-only`, set `X2C_HOME` to that directory, and run `make native-dist`.
 
-The ordinary setup script builds x2c and both x2cui targets from x2c revision `8344026f0b9f99d9c9c028a14664cf092a53ed44`. The x2cui dependency manifest pins CUI at `532c9c23fcbc`. Use a new destination directory for each install. No sibling source checkout is required.
+The ordinary setup script builds x2c and both x2cui targets from x2c revision `88f341970a50e614d48f1b35008faa4f13282c0d`. The x2cui dependency manifest pins CUI at `532c9c23fcbc`. Use a new destination directory for each install. No sibling source checkout is required.
 
 ## Verify and package
 

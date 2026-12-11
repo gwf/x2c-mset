@@ -165,7 +165,7 @@ export async function mountFooter(viewport, setPalette, readRamp, setDepth, view
   function showPopupState(value) {
     popup = value;
     byId('knobs').hidden = !(value & 2);
-    byId('about').hidden = !(value & 1);
+    byId('help-share').hidden = !(value & 1);
     for (const [name,bit] of [['tray',2],['info',1]])
       byId(name).setAttribute('aria-expanded', !!(value & bit));
   }

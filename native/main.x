@@ -21,6 +21,7 @@ typedef struct GpuDisplay *GpuDisplay;
 typedef struct Explorer {
   Raster raster;
   NativeWorkers workers;
+  AppMenu menu;
   AppUpdateDialog updates;
   ColorRamp ramp;
   Ui ui;
@@ -68,9 +69,12 @@ int main(int argc, char **argv) {
   app.set_title_visible(false);
   Ui ui = app.ui();
   ui.set_theme(CUI_THEME_DARK);
+  auto AppMenu menu = AppMenu.open_with_updates(app, String.new(APP_NAME), String.new(APP_VERSION), false);
+  menu.set_about(String.new(APP_BUILD), String.new(APP_AUTHOR),
+    String.new(APP_HOMEPAGE), String.new(APP_BUILT_WITH));
   auto AppUpdateDialog updates = AppUpdateDialog.new(APP_ID, APP_SLUG, APP_HOMEPAGE, APP_VERSION, APP_BUILD, APP_COMMIT);
   Explorer viewer = {
-    .updates = updates,
+    .menu = menu, .updates = updates,
     .ui = ui, .window = cui_app_native_window(app),
     .nav = home_navigation(),
   };
@@ -91,14 +95,8 @@ int main(int argc, char **argv) {
   defer ui.image_destroy(viewer.texture);
   defer _close_projection(viewer);
 
-  // Cocoa supplies the system app menu. The Linux viewer keeps its full-canvas
-  // layout and its existing About controls in the footer.
-  auto AppMenu menu = NULL;
-#ifdef __APPLE__
-  menu = AppMenu.open_with_updates(app, APP_NAME, APP_VERSION, false);
-#endif
-  while (menu ? menu.frame() : app.frame()) {
-    if (menu) menu.draw();
+  while (menu.frame()) {
+    menu.draw();
     if (!_draw_frame(viewer)) return 1;
     updates.draw(menu, ui);
   }
@@ -121,7 +119,8 @@ static bool _draw_frame(Explorer &e) {
   double now = Time.monotonic().total_seconds();
   cui_vec2 size = e.ui.viewport_size();
   e.density = fmin(2, fmax(1, cui_dpi_scale(e.ui)));
-  int w = lround(size.x * e.density), h = lround(size.y * e.density);
+  cui_rect plot = cui_get_rect(e.ui, cui_make_id(e.ui, "fractal"));
+  int w = lround(size.x * e.density), h = lround((size.y - plot.y) * e.density);
   if (w < 1 || h < 1) return true;
 
   if (!e.workers.slots && !e.workers.open()) {
@@ -241,7 +240,6 @@ static bool _upload_texture(Explorer &e) {
 static bool _handle_controls(Explorer &e, unsigned events, double max_zoom) {
   if (events & (1u << FULLSCREEN)) mset_fullscreen(e.window);
   if (events & (1u << DEPTH)) e.nav.depth(footer_depth(), max_zoom);
-  if (events & (1u << CHECK_FOR_UPDATES)) e.updates.check();
   if (footer_palette_changed(events) && !_apply_palette(e)) return false;
   _share(e, events);
   return true;
@@ -289,7 +287,7 @@ static void _apply_move(Explorer &e) {
 
 static void _pinch_at(void *user, double x, double y, double factor, bool begin, bool end) {
   Explorer *e = user;
-  if (e.updates.visible) return;
+  if (e.updates.visible || e.menu.presenting()) return;
   if (begin) e.gesture.release(-1);
   if (begin && !e.gesture.count &&
       e.gesture.press(e.ui, -1, x, y, e.raster.camera.width, e.raster.camera.height, true))
@@ -300,7 +298,7 @@ static void _pinch_at(void *user, double x, double y, double factor, bool begin,
 
 static bool _viewer_input(Ui ui, const cui_input_event *ev, void *user) {
   Explorer *e = user;
-  if (e.updates.visible) return false;
+  if (e.updates.visible || e.menu.presenting()) return false;
   switch (ev.kind) {
   case CUI_INPUT_MOUSE_MOVE: {
     if (!e.gesture.count) footer_mouse_focus();
@@ -313,7 +311,7 @@ static bool _viewer_input(Ui ui, const cui_input_event *ev, void *user) {
   }
   case CUI_INPUT_MOUSE_BUTTON:
     if (ev.button != CUI_MOUSE_LEFT) break;
-    if (!ev.down) return e.gesture.up(0, true, Time.monotonic().total_seconds()) != POINTER_FOOTER;
+    if (!ev.down) return e.gesture.up(0, true, Time.monotonic().total_seconds()) == POINTER_PLOT;
     if (!e.inside || e.gesture.count) return true;
     int target = e.gesture.down(ui, 0, e.pointer.x, e.pointer.y, e.raster.camera.width,
                                 e.raster.camera.height, true, true, Time.monotonic().total_seconds());
@@ -330,7 +328,7 @@ static bool _viewer_input(Ui ui, const cui_input_event *ev, void *user) {
       e.down = e.pointer;
       return true;
     }
-    return target != POINTER_FOOTER;
+    return false;
   case CUI_INPUT_SCROLL: {
     WheelZoom zoom;
     Camera c = e.raster.camera;

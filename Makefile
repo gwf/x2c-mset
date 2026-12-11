@@ -167,7 +167,7 @@ run: native
 	MSET_VIEWER_URL="$${MSET_VIEWER_URL:-http://127.0.0.1:$(PORT)/}" "$(NATIVE_BIN)"
 
 builds/generated/app-identity.h: app-release.json $(APP_PACKAGE) force-link
-	$(PACKAGE) identity "$@"
+	$(PACKAGE) identity --x2cui "$(X2C)" "$(X2C_HOME)/packages/x2cui/BUNDLE.json" "$@"
 
 .PHONY: notices
 notices: $(X2C_HOME)/packages/x2cui/BUNDLE.json $(GPU_NOTICES)
