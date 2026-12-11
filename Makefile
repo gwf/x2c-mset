@@ -1,4 +1,6 @@
 X2C_HOME ?= $(HOME)/.local/x2c
+APP_PACKAGE ?= $(X2C_HOME)/bin/x2c-app-package
+PACKAGE = "$(APP_PACKAGE)" $(if $(VERSION),--version "$(VERSION)")
 ifdef WASM_DEPS
 WASM_PACKAGES ?= $(WASM_DEPS)/packages
 WASM_CUI_INCLUDE ?= $(WASM_DEPS)/cui/include
@@ -18,7 +20,8 @@ PRESET := builds/palette-defaults.x
 SOURCES := mandelbrot.x palettes.x $(PRESET)
 ASSETS := default-palette.json still-embed.html still.html shared.js shared-worker.js project.js footer.js share.js
 SITE_FILES := index.html landing.css landing.js
-WEB_FILES := $(ASSETS) $(SITE_FILES) shared.html footer-ui.js footer-ui.wasm render.js render.wasm
+WEB_SUPPORT := app-support.js app-identity.js
+WEB_FILES := $(WEB_SUPPORT) $(ASSETS) $(SITE_FILES) shared.html footer-ui.js footer-ui.wasm render.js render.wasm
 
 .PHONY: build web web-build serve force-link
 force-link:
@@ -28,7 +31,7 @@ $(PRESET): web/default-palette.json tools/palette-constants.py
 	python3 tools/palette-constants.py "$<" "$@"
 
 build: native web-build
-web-build: $(addprefix $(STILL_OUTPUT)/,$(ASSETS) $(SITE_FILES)) $(STILL_OUTPUT)/footer-ui.wasm $(STILL_OUTPUT)/render.wasm $(STILL_OUTPUT)/shared.html
+web-build: $(addprefix $(STILL_OUTPUT)/,$(WEB_SUPPORT)) $(addprefix $(STILL_OUTPUT)/,$(ASSETS) $(SITE_FILES)) $(STILL_OUTPUT)/footer-ui.wasm $(STILL_OUTPUT)/render.wasm $(STILL_OUTPUT)/shared.html
 	@$(RM) "$(STILL_OUTPUT)/PALETTE-LICENSES.txt" "$(STILL_OUTPUT)/palettes.js"
 
 web: web-build
@@ -36,6 +39,13 @@ web: web-build
 
 serve: web-build
 	python3 tools/serve.py --port "$(PORT)" "$(STILL_OUTPUT)"
+
+$(STILL_OUTPUT)/app-support.js: $(X2C_HOME)/etc/app-support.js
+	mkdir -p "$(@D)"
+	cp "$<" "$@"
+
+$(STILL_OUTPUT)/app-identity.js: app-release.json $(APP_PACKAGE) force-link
+	$(PACKAGE) identity-js "$@"
 
 $(addprefix $(STILL_OUTPUT)/,$(ASSETS)): $(STILL_OUTPUT)/%: web/%
 	mkdir -p "$(STILL_OUTPUT)"
@@ -60,7 +70,7 @@ $(STILL_OUTPUT)/render.wasm: $(WEB_RENDER_SOURCES) Makefile web/wasm-cc $(WASM_R
 	  -I "$(WASM_CUI_INCLUDE)" --c-include-dir "$(WASM_CUI_INCLUDE)" --build-dir builds/obj/wasm/renderer \
 	  --output builds/obj/wasm/librender.a $(WEB_RENDER_SOURCES)
 	"$(WASM_CC)" -O2 -msimd128 --no-entry builds/obj/wasm/librender.a "$(WASM_RUNTIME)" -sALLOW_MEMORY_GROWTH=1 \
-	  -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web,worker -sEXPORTED_FUNCTIONS=$(WEB_RENDER_EXPORTS) \
+	  -sMODULARIZE=1 --emit-symbol-map -sEXPORT_ES6=1 -sENVIRONMENT=web,worker -sEXPORTED_FUNCTIONS=$(WEB_RENDER_EXPORTS) \
 	  -sEXPORTED_RUNTIME_METHODS=HEAPU8 -o "$(STILL_OUTPUT)/render.js"
 
 FOOTER_UI_EXPORTS := _footer_init,_footer_frame,_viewer_pointer,_viewer_cursor,_viewer_blur,_footer_held,_footer_key,_footer_mirror_focus,_footer_wheel,_plot_contacts,_plot_move,_plot_cancel,_footer_focus,_footer_set_ramp_count,_footer_colors,_footer_positions,_footer_set_view,_footer_adjust,_footer_depth,_footer_seek,_footer_dismiss,_footer_palette_changed,_footer_popup,_footer_bounds,_footer_events,_footer_reveal,_footer_keyboard,_footer_ramp_key,_footer_post_notice,_mandelbrot_footer_state
@@ -80,6 +90,7 @@ $(STILL_OUTPUT)/footer-ui.wasm: web/footer-bridge.x canvas.x footer-ui.x footer.
 	  -o "$(STILL_OUTPUT)/footer-ui.js"
 
 NATIVE_CUI := $(X2C_HOME)/packages/x2cui/native/include
+NATIVE_GUI_LIBS := $(X2C_HOME)/packages/x2cui/builds/libx2cui.a $(X2C_HOME)/packages/x2cui/native/lib/libcui.a
 .PHONY: footer-shots check-footer-shots
 footer-shots: $(PRESET)
 	mkdir -p builds/footer-shots
@@ -92,41 +103,33 @@ check-footer-shots: footer-shots
 	@for reference in tests/footer-reference/*.png; do \
 	  cmp "$$reference" "builds/footer-shots/$${reference##*/}" || exit 1; done
 
+NOTICES := builds/licenses
 APP := builds/mset.app/Contents
-VERSION ?= 0.2.6
 ifeq ($(shell uname -s),Linux)
 NATIVE_BIN := builds/mset
 PLATFORM_OBJ := builds/obj/native/linux.o
 HOST_LIBS := $(shell pkg-config --libs gio-2.0 x11)
-NOTICES := builds/licenses
 else
 NATIVE_BIN := $(APP)/MacOS/mset
 PLATFORM_OBJ := builds/obj/native/mac.o
-NOTICES := $(APP)/Resources/licenses
 endif
 
 # Wasm rounds multiply and add separately in the orbit iteration.
-NATIVE_FLAGS := -O2 -Xcc -ffp-contract=off -I "$(NATIVE_CUI)" --c-include-dir "$(NATIVE_CUI)" --c-include-dir "$(CURDIR)/native"
+NATIVE_FLAGS := -g -I builds/generated --c-include-dir builds/generated -O2 -Xcc -ffp-contract=off -I "$(NATIVE_CUI)" --c-include-dir "$(NATIVE_CUI)" --c-include-dir "$(CURDIR)/native"
 RENDER_SOURCES := palette-generator.x render.x $(SOURCES)
 NATIVE_SOURCES := native/workers.x navigation.x $(RENDER_SOURCES) canvas.x footer.x footer-ui.x
 
 .PHONY: native run
-ifeq ($(shell uname -s),Linux)
 native: builds/mset notices
-else
-native: builds/mset $(APP)/Info.plist notices
-	@codesign --verify --strict builds/mset.app 2>/dev/null || codesign --force --sign - --timestamp=none builds/mset.app
-
-builds/mset: $(APP)/MacOS/mset
-	ln -sf mset.app/Contents/MacOS/mset "$@"
+ifneq ($(shell uname -s),Linux)
+	$(PACKAGE) mac-bundle builds/mset "$(NOTICES)" builds/mset.app
 endif
 
 run: native
 	MSET_VIEWER_URL="$${MSET_VIEWER_URL:-http://127.0.0.1:$(PORT)/}" "$(NATIVE_BIN)"
 
-$(APP)/Info.plist: native/Info.plist
-	mkdir -p "$(@D)"
-	cp "$<" "$@"
+builds/generated/app-identity.h: app-release.json $(APP_PACKAGE) force-link
+	$(PACKAGE) identity "$@"
 
 .PHONY: notices
 notices: $(X2C_HOME)/packages/x2cui/BUNDLE.json
@@ -136,15 +139,15 @@ notices: $(X2C_HOME)/packages/x2cui/BUNDLE.json
 	# Drop the obsolete palette notice from incremental builds.
 	find "$(NOTICES)" -type f -name PALETTE-LICENSES.txt -delete
 
-builds/obj/native/linux.o: native/linux.c native/host.h
+builds/obj/native/linux.o: native/linux.c native/host.h builds/generated/app-identity.h
 	mkdir -p "$(@D)"
-	$(CC) -O2 -I "$(NATIVE_CUI)" $(shell pkg-config --cflags gio-2.0) -c "$<" -o "$@"
+	$(CC) -I builds/generated -O2 -I "$(NATIVE_CUI)" $(shell pkg-config --cflags gio-2.0) -c "$<" -o "$@"
 
-builds/obj/native/mac.o: native/mac.m native/host.h
+builds/obj/native/mac.o: native/mac.m native/host.h builds/generated/app-identity.h
 	mkdir -p "$(@D)"
-	$(CC) -O2 -fobjc-arc -c "$<" -o "$@"
+	$(CC) -I builds/generated -O2 -fobjc-arc -c "$<" -o "$@"
 
-$(NATIVE_BIN): native/main.x $(NATIVE_SOURCES) native/host.h $(PLATFORM_OBJ) Makefile
+builds/mset: builds/generated/app-identity.h native/main.x $(NATIVE_SOURCES) native/host.h $(PLATFORM_OBJ) $(NATIVE_GUI_LIBS) Makefile
 	mkdir -p "$(@D)"
 	"$(X2C)" build $(NATIVE_FLAGS) --build-dir builds/obj/native/app --output "$@" \
 	  native/main.x $(NATIVE_SOURCES) $(PLATFORM_OBJ) $(HOST_LIBS)
@@ -153,7 +156,7 @@ $(NATIVE_BIN): native/main.x $(NATIVE_SOURCES) native/host.h $(PLATFORM_OBJ) Mak
 check-native: builds/checks/native-render
 	"$<" builds/checks/native.rgba builds/checks/native-filtered.rgba builds/checks/home.rgba builds/checks/motion.rgba builds/checks/two-wheels.rgba builds/checks/dials.rgba
 
-builds/checks/native-render: tests/native-render.x $(NATIVE_SOURCES) $(PLATFORM_OBJ) Makefile
+builds/checks/native-render: tests/native-render.x $(NATIVE_SOURCES) $(PLATFORM_OBJ) $(NATIVE_GUI_LIBS) Makefile
 	mkdir -p "$(@D)"
 	"$(X2C)" build $(NATIVE_FLAGS) --build-dir builds/obj/native/check --output "$@" \
 	  tests/native-render.x $(NATIVE_SOURCES) $(PLATFORM_OBJ) $(HOST_LIBS)
@@ -168,13 +171,10 @@ dist: native-dist web-dist
 
 native-dist: native
 ifeq ($(shell uname -s),Linux)
-	sh tools/package-linux "$(VERSION)" "$(NOTICES)"
+	$(PACKAGE) deb builds/mset "$(NOTICES)" "builds/dist/mset-linux-$(shell dpkg --print-architecture).deb"
 else
-	mkdir -p builds/dist
-	ditto -c -k --keepParent builds/mset.app "builds/dist/mset-macos-$(shell uname -m).zip"
-
+	$(PACKAGE) mac-zip builds/mset.app "builds/dist/mset-macos-$(shell uname -m).zip"
 endif
 
 web-dist: web-build notices
-	mkdir -p builds/dist
-	python3 tools/package-web.py "$(STILL_OUTPUT)" "$(NOTICES)" builds/dist/mset-web.zip $(WEB_FILES)
+	$(PACKAGE) web-zip "$(STILL_OUTPUT)" "$(NOTICES)" builds/dist/mset-web.zip $(WEB_FILES)

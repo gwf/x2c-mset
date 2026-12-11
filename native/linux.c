@@ -1,5 +1,6 @@
 // X11 desktop services for the native x2cui viewer.
 #include "host.h"
+#include "app-identity.h"
 #include <cui/cui.h>
 #include <cui/cui_render.h>
 #include <X11/Xatom.h>
@@ -59,7 +60,7 @@ void mset_open_url(const char *url) {
 static char *view_url(const char *fragment, bool embed) {
     const char *base = g_getenv("MSET_VIEWER_URL");
     g_autofree char *relative = g_strdup_printf("%s#%s", embed ? "still.html" : "./?full", fragment);
-    return g_uri_resolve_relative(base ? base : "https://flake.org/apps/mset/", relative, G_URI_FLAGS_ENCODED, NULL);
+    return g_uri_resolve_relative(base ? base : APP_HOMEPAGE, relative, G_URI_FLAGS_ENCODED, NULL);
 }
 
 void mset_copy_view(void *ui, const char *fragment, bool embed) {

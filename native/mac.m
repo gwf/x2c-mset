@@ -1,3 +1,4 @@
+#include "app-identity.h"
 #import <AppKit/AppKit.h>
 #import "host.h"
 
@@ -32,7 +33,7 @@ void mset_open_url(const char *url) {
 }
 
 static NSString *viewURL(const char *fragment, BOOL embedded) {
-    NSString *base = NSProcessInfo.processInfo.environment[@"MSET_VIEWER_URL"] ?: @"https://flake.org/apps/mset/";
+    NSString *base = NSProcessInfo.processInfo.environment[@"MSET_VIEWER_URL"] ?: @APP_HOMEPAGE;
     NSURL *page = [NSURL URLWithString:(embedded ? @"still.html" : @"./") relativeToURL:[NSURL URLWithString:base]];
     return [NSString stringWithFormat:@"%@%@#%s", page.absoluteString, embedded ? @"" : @"?full", fragment];
 }
