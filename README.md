@@ -41,9 +41,11 @@ MSET_GPU=1 builds/mset
 python3 tools/serve.py --port 4416 builds/viewer
 ```
 
-Open `shared.html?gpu&page` in Chrome with WebGPU and Memory64. The GPU
+Open `still.html?gpu&page` in Chrome with WebGPU and Memory64. The GPU
 viewer caches the settled palette indices and applies brightness and
-saturation changes on the GPU. PNG export copies the visible fractal.
+saturation changes on the GPU. It also projects retained layers while
+zooming when those layers cover the view. PNG export copies the visible
+fractal.
 The regular viewer launches with the existing renderer.
 
 ### Share a view
@@ -84,4 +86,6 @@ The checks exercise native sampling after interrupted pans, deep zoom, native/Wa
 
 ### Publish the hosted viewer
 
-The application identity and packaging metadata live in `app-release.json`. Use the toolchain built by `tools/build-toolchain`. Set `X2C_HOME` to that installation. Build `make native-dist` from the release tag on both platforms. Gather both packages in one directory. Run `"$X2C_HOME/bin/x2c-app-package" stage <release-tag> /path/to/gwf.github.io --downloads <package-directory>` to stage the viewer under `apps/mset/` and the native packages under `downloads/mset/`. Review and publish both directories together. After GitHub Pages deploys, run `node tests/site.cjs https://flake.org/apps/mset/` to verify the public viewer, shared views, embeds, and PNG export.
+The application identity and packaging metadata live in `app-release.json`. Use the toolchain built by `tools/build-toolchain` and set `X2C_HOME` to that installation. From the release tag, run `make GPU=1 native-dist` on macOS for the opt-in GPU preview. On Ubuntu 24.04 x86-64, use the native-only stock toolchain and run `make native-dist`. Gather both packages in one directory.
+
+With the GPU-enabled toolchain, run `GPU=1 "$X2C_HOME/bin/x2c-app-package" stage <release-tag> /path/to/gwf.github.io --downloads <package-directory>`. This stages the viewer under `apps/mset/` and the native packages under `downloads/mset/`. Review and publish both directories together. After GitHub Pages deploys, run `node tests/site.cjs https://flake.org/apps/mset/` to verify the public viewer, shared views, embeds, and PNG export. Open `/apps/mset/still.html?gpu&page` to try the GPU preview.

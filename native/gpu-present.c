@@ -21,7 +21,12 @@ struct MsetGpuDisplay {
     int width, height, rows;
     uint64_t key_revision;
     unsigned palette_revision, presented_palette;
-    bool dirty, indexed, shown;
+    bool dirty, indexed, shown, reset, capture_zoom, projected, keep_projection;
+    const MsetGpuLayer *layers;
+    unsigned layer_count;
+    MsetGpuPlacement position;
+    double now;
+    int (*opacity)(double);
 };
 
 static bool draw(void *user, GpuContext *gpu, GpuCui *cui, GpuFrame frame) {
@@ -34,6 +39,32 @@ static bool draw(void *user, GpuContext *gpu, GpuCui *cui, GpuFrame frame) {
     if (!p || !display->pixels) return false;
 
     WGPUCommandEncoder encoder = gpu_encoder(gpu);
+    if (display->reset) {
+        mset_gpu_invalidate_sources(p);
+        display->reset = false;
+        display->projected = false;
+    }
+    if (display->layer_count) {
+        display->projected = mset_gpu_project(p, encoder, display->width, display->height,
+            display->layers, display->layer_count, display->position, NULL,
+            display->now, true, display->capture_zoom, display->opacity);
+        if (display->projected) {
+            display->shown = true;
+            display->indexed = false;
+            mset_gpu_show(p, encoder, gpu_drawable(gpu));
+            display->layer_count = 0;
+            return true;
+        }
+    }
+    if (display->projected && display->keep_projection &&
+        mset_gpu_tick(p, encoder, display->now)) {
+        mset_gpu_show(p, encoder, gpu_drawable(gpu));
+        return true;
+    }
+    if (display->projected) {
+        display->projected = false;
+        display->dirty = true;
+    }
     if (display->keys) {
         if (display->dirty || !display->indexed ||
             display->presented_palette != display->palette_revision) {
@@ -73,6 +104,8 @@ MsetGpuDisplay *mset_present_open(cui_app *app) {
 void mset_present_image(MsetGpuDisplay *display, int width, int height, const cui_color *pixels,
                         bool changed, uint64_t key_revision, const uint16_t *keys,
                         const cui_color *palette, int rows, unsigned palette_revision) {
+    display->layer_count = 0;
+    display->keep_projection = false;
     display->dirty |= changed || width != display->width || height != display->height ||
                       key_revision != display->key_revision;
     display->width = width;
@@ -84,6 +117,24 @@ void mset_present_image(MsetGpuDisplay *display, int width, int height, const cu
     display->rows = rows;
     display->palette_revision = palette_revision;
 }
+
+void mset_present_zoom(MsetGpuDisplay *display, const MsetGpuLayer *layers, unsigned count,
+                       MsetGpuPlacement position, double now, bool capture,
+                       int (*opacity)(double)) {
+    display->layers = layers;
+    display->layer_count = count;
+    display->position = position;
+    display->now = now;
+    display->capture_zoom = capture;
+    display->opacity = opacity;
+}
+
+void mset_present_tick(MsetGpuDisplay *display, double now) {
+    display->keep_projection = true;
+    display->now = now;
+}
+
+void mset_present_reset(MsetGpuDisplay *display) { display->reset = true; }
 
 static void exported(void *user, const void *data, uint32_t w, uint32_t h, uint32_t stride) {
     Capture *capture = user;

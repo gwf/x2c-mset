@@ -65,9 +65,9 @@ WEB_GPU := $(GPU_PACKAGE)/wasm
 WEB_RENDER_CC := $(GPU_PACKAGE)/tools/wasm-cc
 WEB_RENDER_SOURCES += gpu-projector.c web/gpu-projector-bridge.c
 WEB_RENDER_DEPS := gpu-projector.h builds/gpu-projector-wgsl.h $(WEB_GPU)/builds/libgpu.a $(WEB_RENDER_CC)
-WEB_RENDER_FLAGS := --c-include-dir . --c-include-dir builds --c-include-dir "$(WEB_GPU)/src"
+WEB_RENDER_FLAGS := --c-include-dir builds --c-include-dir "$(WEB_GPU)/src"
 WEB_RENDER_LINK := -sDEFAULT_TO_CXX "$(WEB_GPU)/builds/libgpu.a"
-WEB_RENDER_EXPORTS := $(WEB_RENDER_EXPORTS),_mset_web_gpu_tick,_mset_web_gpu_palette,_mset_web_gpu_snapshot,_mset_web_gpu_snapshot_status,_mset_web_gpu_snapshot_pixels,_mset_web_gpu_snapshot_end
+WEB_RENDER_EXPORTS := $(WEB_RENDER_EXPORTS),_mset_web_gpu_tick,_mset_web_gpu_palette,_mset_web_gpu_snapshot,_mset_web_gpu_snapshot_status,_mset_web_gpu_snapshot_pixels,_mset_web_gpu_snapshot_end,_mset_web_gpu_zoom,_mset_web_gpu_fade,_mset_web_gpu_reset
 endif
 
 builds/gpu-projector-wgsl.h: gpu-projector.wgsl
@@ -85,10 +85,10 @@ WEB_RENDERER := $(if $(filter 1,$(GPU)),$(GPU_PACKAGE),stock)
 ifneq ($(WEB_RENDERER),$(shell cat "$(STILL_OUTPUT)/.renderer-config" 2>/dev/null))
 $(STILL_OUTPUT)/render.wasm: force-link
 endif
-$(STILL_OUTPUT)/render.wasm: $(WEB_RENDER_SOURCES) $(WEB_RENDER_DEPS) Makefile web/wasm-cc $(WASM_RUNTIME) $(X2C)
+$(STILL_OUTPUT)/render.wasm: $(WEB_RENDER_SOURCES) $(WEB_RENDER_DEPS) gpu-projector-layout.h Makefile web/wasm-cc $(WASM_RUNTIME) $(X2C)
 	mkdir -p "$(STILL_OUTPUT)" builds/obj/wasm/renderer
 	"$(X2C)" build --kind static-library -O2 -Xcc -msimd128 --package-dir "$(WASM_PACKAGES)" --cc "$(WEB_RENDER_CC)" --ar emar --meta-cc cc \
-	  -I "$(WASM_CUI_INCLUDE)" --c-include-dir "$(WASM_CUI_INCLUDE)" $(WEB_RENDER_FLAGS) --build-dir builds/obj/wasm/renderer \
+	  -I "$(WASM_CUI_INCLUDE)" --c-include-dir "$(WASM_CUI_INCLUDE)" --c-include-dir "$(CURDIR)" $(WEB_RENDER_FLAGS) --build-dir builds/obj/wasm/renderer \
 	  --output builds/obj/wasm/librender.a $(WEB_RENDER_SOURCES)
 	"$(WEB_RENDER_CC)" -O2 -msimd128 --no-entry builds/obj/wasm/librender.a $(WEB_RENDER_LINK) "$(WASM_RUNTIME)" -sALLOW_MEMORY_GROWTH=1 \
 	  -sMODULARIZE=1 --emit-symbol-map -sEXPORT_ES6=1 -sENVIRONMENT=web,worker -sEXPORTED_FUNCTIONS=$(WEB_RENDER_EXPORTS) \
@@ -137,7 +137,7 @@ PLATFORM_OBJ := builds/obj/native/mac.o
 endif
 
 # Wasm rounds multiply and add separately in the orbit iteration.
-NATIVE_FLAGS := -g -I builds/generated --c-include-dir builds/generated -O2 -Xcc -ffp-contract=off -I "$(NATIVE_CUI)" --c-include-dir "$(NATIVE_CUI)" --c-include-dir "$(CURDIR)/native"
+NATIVE_FLAGS := -g -I builds/generated --c-include-dir builds/generated -O2 -Xcc -ffp-contract=off -I "$(NATIVE_CUI)" --c-include-dir "$(NATIVE_CUI)" --c-include-dir "$(CURDIR)" --c-include-dir "$(CURDIR)/native"
 RENDER_SOURCES := palette-generator.x render.x $(SOURCES)
 NATIVE_SOURCES := native/workers.x navigation.x $(RENDER_SOURCES) canvas.x footer.x footer-ui.x
 
@@ -191,7 +191,7 @@ NATIVE_RENDERER := $(if $(filter 1,$(GPU)),$(GPU_PACKAGE),stock)
 ifneq ($(NATIVE_RENDERER),$(shell cat builds/.native-renderer 2>/dev/null))
 builds/mset: force-link
 endif
-builds/mset: builds/generated/app-identity.h native/main.x $(NATIVE_SOURCES) native/host.h native/gpu-present.h $(PLATFORM_OBJ) $(NATIVE_GUI_LIBS) $(NATIVE_GPU_SOURCES) $(NATIVE_GPU_DEPS) Makefile
+builds/mset: builds/generated/app-identity.h native/main.x $(NATIVE_SOURCES) native/host.h native/gpu-present.h $(PLATFORM_OBJ) $(NATIVE_GUI_LIBS) gpu-projector-layout.h $(NATIVE_GPU_SOURCES) $(NATIVE_GPU_DEPS) Makefile
 	mkdir -p "$(@D)"
 	"$(X2C)" build $(NATIVE_FLAGS) $(NATIVE_GPU_FLAGS) --build-dir builds/obj/native/app --output "$@" \
 	  native/main.x $(NATIVE_SOURCES) $(NATIVE_GPU_SOURCES) $(PLATFORM_OBJ) $(NATIVE_GPU_ARCHIVES) $(NATIVE_GPU_LINK) $(HOST_LIBS)
@@ -201,7 +201,7 @@ builds/mset: builds/generated/app-identity.h native/main.x $(NATIVE_SOURCES) nat
 check-native: builds/checks/native-render
 	"$<" builds/checks/native.rgba builds/checks/native-filtered.rgba builds/checks/home.rgba builds/checks/motion.rgba builds/checks/two-wheels.rgba builds/checks/dials.rgba
 
-builds/checks/native-render: tests/native-render.x $(NATIVE_SOURCES) $(PLATFORM_OBJ) $(NATIVE_GUI_LIBS) Makefile
+builds/checks/native-render: tests/native-render.x $(NATIVE_SOURCES) $(PLATFORM_OBJ) $(NATIVE_GUI_LIBS) gpu-projector-layout.h Makefile
 	mkdir -p "$(@D)"
 	"$(X2C)" build $(NATIVE_FLAGS) --build-dir builds/obj/native/check --output "$@" \
 	  tests/native-render.x $(NATIVE_SOURCES) $(PLATFORM_OBJ) $(HOST_LIBS)

@@ -7,24 +7,55 @@ extern const uint16_t *view_color_keys(void);
 extern const void *view_color_table(void);
 extern int view_table_rows(void);
 extern unsigned view_publication(void);
+extern const void *view_pixels(void);
+extern const MsetGpuLayer *view_gpu_layers(unsigned *count, MsetGpuPlacement *position);
+extern void view_gpu_invalidate_layers(void);
+extern int view_motion_opacity(double elapsed);
+
+typedef enum DrawKind { DRAW_NONE, DRAW_PALETTE, DRAW_ZOOM, DRAW_FADE } DrawKind;
+
 static GpuContext *gpu;
 static MsetGpuProjector *projector;
 static uint64_t key_revision;
-static bool render_palette, drawn, unavailable;
+static DrawKind kind;
+static double now;
+static bool drawn, unavailable, fading, new_pass, shown_gpu;
 
 static void setup(GpuContext *app) {
     projector = mset_gpu_create(gpu_device(app), gpu_format(app));
     if (!projector) unavailable = true;
 }
 
-static void draw(GpuContext *app, GpuFrame frame) {
-    if (!render_palette || !projector) return;
+static bool palette(GpuFrame frame, WGPUCommandEncoder encoder) {
     const uint16_t *keys = view_color_keys();
-    if (!keys) return;
+    if (!keys || !mset_gpu_palette(projector, encoder, frame.width_px, frame.height_px,
+                                  key_revision, keys, view_color_table(), view_table_rows()))
+        return false;
+    return true;
+}
+
+static bool zoom(GpuFrame frame, WGPUCommandEncoder encoder) {
+    MsetGpuPlacement next;
+    unsigned count;
+    const MsetGpuLayer *layers = view_gpu_layers(&count, &next);
+    if (!count) return false;
+    const void *prior = shown_gpu ? NULL : view_pixels();
+    return mset_gpu_project(projector, encoder, frame.width_px, frame.height_px, layers, count,
+                            next, prior, now, fading, new_pass, view_motion_opacity);
+}
+
+static void draw(GpuContext *app, GpuFrame frame) {
+    if (kind == DRAW_NONE || !projector) return;
     WGPUCommandEncoder encoder = gpu_encoder(app);
-    drawn = mset_gpu_palette(projector, encoder, frame.width_px, frame.height_px,
-                             key_revision, keys, view_color_table(), view_table_rows());
-    if (drawn) mset_gpu_show(projector, encoder, gpu_drawable(app));
+    switch (kind) {
+        case DRAW_PALETTE: if (!palette(frame, encoder)) return; break;
+        case DRAW_ZOOM: if (!zoom(frame, encoder)) return; break;
+        case DRAW_FADE: if (!mset_gpu_tick(projector, encoder, now)) return; break;
+        case DRAW_NONE: return;
+    }
+    mset_gpu_show(projector, encoder, gpu_drawable(app));
+    drawn = true;
+    shown_gpu = true;
 }
 
 static void stop(void) {
@@ -49,10 +80,42 @@ int mset_web_gpu_palette(int width, int height, unsigned revision, double now) {
     if (!projector) return 0;
     key_revision = ((uint64_t)revision << 32) | view_publication();
     drawn = false;
-    render_palette = true;
+    kind = DRAW_PALETTE;
     int ready = mset_web_gpu_tick(width, height, now);
-    render_palette = false;
+    kind = DRAW_NONE;
     return ready > 0 && drawn;
+}
+
+int mset_web_gpu_zoom(int width, int height, double time, int fade_enabled, int capture) {
+    if (!projector) return 0;
+    drawn = false;
+    fading = fade_enabled;
+    new_pass = capture;
+    now = time;
+    kind = DRAW_ZOOM;
+    int ready = mset_web_gpu_tick(width, height, time);
+    kind = DRAW_NONE;
+    return ready > 0 && drawn;
+}
+
+int mset_web_gpu_fade(int width, int height, double time) {
+    if (!projector || !shown_gpu) return 0;
+    if (!mset_gpu_needs_tick(projector, time)) return 1;
+    drawn = false;
+    now = time;
+    kind = DRAW_FADE;
+    int ready = mset_web_gpu_tick(width, height, time);
+    kind = DRAW_NONE;
+    return ready > 0 && drawn;
+}
+
+void mset_web_gpu_reset(int invalidate_samples) {
+    shown_gpu = false;
+    if (projector) {
+        mset_gpu_reset_projection(projector);
+        if (invalidate_samples) mset_gpu_invalidate_sources(projector);
+    }
+    if (invalidate_samples) view_gpu_invalidate_layers();
 }
 
 static unsigned char *snapshot_pixels;

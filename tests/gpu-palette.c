@@ -128,8 +128,24 @@ static void render(void) {
     uint16_t zero[WIDTH * HEIGHT] = {0};
     WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device, NULL);
     /* Pass 1 edits only the table. Pass 2 changes the settled key revision. */
-    bool ok = mset_gpu_palette(projector, encoder, WIDTH, HEIGHT, pass == 2,
-                               pass ? zero : keys, colors, 3);
+    bool ok;
+    if (pass < 3) {
+        ok = mset_gpu_palette(projector, encoder, WIDTH, HEIGHT, pass == 2,
+                              pass ? zero : keys, colors, 3);
+    } else {
+        uint8_t plane[HEIGHT * WIDTH][4];
+        float weights[MSET_GPU_PHASE_FLOATS] = {0};
+        for (unsigned i = 0; i < HEIGHT * WIDTH; i++) memcpy(plane[i], colors[keys[i]], 4);
+        for (unsigned i = 0; i < 257; i++) weights[4 * i + 2] = 1;
+        MsetGpuLayer layer = {
+            .rgba = plane, .coefficients = weights, .identity = 1,
+            .width = WIDTH, .height = HEIGHT, .right = WIDTH, .bottom = HEIGHT,
+            .scale = 1, .phases = 256
+        };
+        MsetGpuPlacement placement = {.scale = 1, .exact = true};
+        ok = mset_gpu_project(projector, encoder, WIDTH, HEIGHT, &layer, 1,
+                              placement, NULL, 0, false, false, NULL);
+    }
     if (!ok) {
         wgpuCommandEncoderRelease(encoder);
         failed = true;
@@ -171,12 +187,12 @@ static void finish(void) {
     if (device) wgpuDeviceRelease(device);
     if (adapter) wgpuAdapterRelease(adapter);
     wgpuInstanceRelease(instance);
-    if (!failed) puts("MSet GPU projector: 45 exact RGBA pixels in each of display and snapshot");
+    if (!failed) puts("MSet GPU projector: 60 exact palette and zoom RGBA pixels in each of display and snapshot");
 }
 
 static bool tick(void) {
     wgpuInstanceProcessEvents(instance);
-    if (failed || (pass == 3 && !pending_snapshot)) return false;
+    if (failed || (pass == 4 && !pending_snapshot)) return false;
     if (device && !projector) begin();
     if (projector && !pending && !pending_snapshot) render();
     return true;

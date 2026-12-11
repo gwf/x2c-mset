@@ -8,7 +8,7 @@ static MapSettings settings;
 static ColorRamp ramp;
 static IndexedPalette indexed;
 static RenderBatch batch;
-static unsigned texture_id;
+static GpuProjectionPlan gpu_layers;
 
 // An incoming link can place the center between pixels on this display.
 // Keep that point for sharing while native and Wasm both navigate the snapped grid.
@@ -123,14 +123,14 @@ int view_cache_layers(void) {
   source_count = 0;
   origin_index = -1;
   if (!raster.pixels) return 0;
-  if (!raster.step && !raster.texture_id) raster.texture_id = ++texture_id;
+  if (!raster.step && !raster.texture_id) raster.texture_id = next_texture_id();
   SampleImage origin = {raster.camera, 1, raster.samples, raster.pixels, .texture_id = raster.texture_id};
   SampleImage *layers[MAX_LAYERS];
   source_count = raster.source_layers(layers, origin);
   for (int i = 0; i < source_count; i++) {
     SampleImage *layer = layers[i];
     if (layer == &origin) origin_index = i;
-    else if (!layer.texture_id) layer.texture_id = ++texture_id;
+    else if (!layer.texture_id) layer.texture_id = next_texture_id();
     source_cameras[i] = layer.camera;
     descriptors[i] = describe(*layer);
   }
@@ -183,3 +183,11 @@ int view_take_margin(void) {
     batch.count++;
   return batch.count ? offsetof(RenderBatch, jobs) + batch.count * sizeof(RenderJob) : 0;
 }
+
+const MsetGpuLayer *view_gpu_layers(unsigned *count, MsetGpuPlacement *position) {
+  destination = nav.camera(raster.camera.width, raster.camera.height);
+  *count = gpu_layers.prepare(raster, destination, *position);
+  return gpu_layers.layers;
+}
+
+void view_gpu_invalidate_layers(void) { gpu_layers.invalidate(); }

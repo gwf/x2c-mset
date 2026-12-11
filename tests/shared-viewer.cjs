@@ -5,7 +5,7 @@ const {createHash} = require('node:crypto');
 const fs = require('node:fs/promises');
 const {once} = require('node:events');
 const {chromium} = require('playwright');
-const {checkCachedProjection} = require('./cached-projection.cjs');
+const {checkCachedProjection, checkGpuViewports} = require('./cached-projection.cjs');
 
 async function digest(page) {
   return page.evaluate(async () => {
@@ -143,6 +143,10 @@ async function main() {
     await checkSeededPalettes(page);
     await checkTwoWheels(page);
     await checkCachedProjection(browser, root + 'shared.html');
+    if (process.env.MSET_GPU_TEST) {
+      await checkCachedProjection(browser, root + 'shared.html', 'gpu');
+      await checkGpuViewports(browser, root + 'shared.html');
+    }
     const first = await digest(page);
     assert.equal(first, await fileHash('builds/checks/native-filtered.rgba'));
     assert.ok((await stats()).peakWorkers > 1);

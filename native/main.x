@@ -26,6 +26,9 @@ typedef struct Explorer {
   Navigation nav;
 #ifdef MSET_GPU
   IndexedPalette *indexed;
+  GpuProjectionPlan *projection;
+  Camera zoom_origin;
+  unsigned zoom_publication;
   MsetGpuDisplay *display;
   MapSettings palette;
   unsigned palette_revision, key_epoch;
@@ -42,6 +45,7 @@ int main(int argc, char **argv) {
   bool hidden = getenv("CUI_SCREENSHOT") != NULL;
 #ifdef MSET_GPU
   IndexedPalette indexed = {0};
+  GpuProjectionPlan projection = {0};
   MsetGpuDisplay *display = NULL;
   if (!hidden && getenv("MSET_GPU")) {
     app = _open(hidden, CUI_RENDERER_EXTERNAL);
@@ -63,7 +67,10 @@ int main(int argc, char **argv) {
   };
 #ifdef MSET_GPU
   viewer.display = display;
-  if (display) viewer.ramp.indexed = viewer.indexed = &indexed;
+  if (display) {
+    viewer.ramp.indexed = viewer.indexed = &indexed;
+    viewer.projection = &projection;
+  }
 #endif
   if (!_apply_palette(viewer)) return 1;
   void *pinch = mset_install_pinch(viewer.window, _pinch_at, &viewer);
@@ -73,6 +80,7 @@ int main(int argc, char **argv) {
   defer viewer.raster.close();
   defer viewer.workers.close();
   defer ui.image_destroy(viewer.texture);
+  defer _close_projection(viewer);
 
   // Cocoa supplies the system app menu. The Linux viewer keeps its full-canvas
   // layout and its existing About controls in the footer.
@@ -91,6 +99,14 @@ static App _open(bool hidden, cui_renderer_kind renderer) =>
   App.open(title: APP_NAME, app_id: APP_ID, width: 768, height: 512, min_width: 320, min_height: 240,
            hidden: hidden, renderer: renderer);
 
+static void _close_projection(Explorer &e) {
+#ifdef MSET_GPU
+  if (e.projection) (*e.projection).invalidate();
+#else
+  (void)e;
+#endif
+}
+
 static bool _draw_frame(Explorer &e) {
   double now = Time.monotonic().total_seconds();
   cui_vec2 size = e.ui.viewport_size();
@@ -107,8 +123,13 @@ static bool _draw_frame(Explorer &e) {
   double scale = e.raster.camera.scale;
   Camera camera = e.nav.camera(w, h);
 #ifdef MSET_GPU
+  Camera previous = e.raster.camera;
+  bool zoom_changed = previous.scale && previous.scale != camera.scale;
+  bool capture_zoom = e.display && zoom_changed && now - e.last_zoom_change >= .05;
+  if (capture_zoom) e.zoom_origin = previous;
   if (e.adjustment_pending && !e.raster.camera.same_view(camera)) {
     e.raster.adjust_filters(e.palette, e.ramp);
+    _reset_projection(e);
     e.adjustment_pending = false;
   }
 #endif
@@ -126,7 +147,11 @@ static bool _draw_frame(Explorer &e) {
                     still < .05 ? MOTION_WORKERS : e.workers.capacity);
   bool changed = e.raster.present(now, .5);
 #ifdef MSET_GPU
-  if (e.display) _present_gpu(e, w, h, changed);
+  if (e.display) {
+    _present_gpu(e, w, h, changed);
+    if (e.zoom_origin.scale && (zoom_changed || now - e.last_zoom_change < .05))
+      _present_zoom(e, camera, now, zoom_changed, capture_zoom);
+  }
   else
 #endif
   if (changed && !_upload_texture(e)) return false;
@@ -153,6 +178,29 @@ static void _present_gpu(Explorer &e, int w, int h, bool changed) {
   mset_present_image(e.display, w, h, e.raster.shown(), changed, revision,
     settled ? r.keys : NULL, e.indexed->adjusted,
     (FIRST_COLOR + e.ramp.count * SEGMENT_COLORS + 255) / 256, e.palette_revision);
+}
+
+static void _present_zoom(Explorer &e, const Camera &camera, double now,
+                          bool zoom_changed, bool capture) {
+  Raster *r = &e.raster;
+  if (!zoom_changed && e.zoom_publication == r.publication) {
+    mset_present_tick(e.display, now);
+    return;
+  }
+  e.zoom_publication = r.publication;
+  MsetGpuPlacement position;
+  int layers = (*e.projection).prepare(*r, camera, position);
+  Placement origin = camera.place(e.zoom_origin, 1, false);
+  if (!layers || !origin.ratio) return;
+  double x, y, ratio;
+  origin.texture_transform(1, x, y, ratio);
+  position = (MsetGpuPlacement){x, y, ratio, position.exact};
+  mset_present_zoom(e.display, e.projection.layers, layers, position, now, capture, motion_opacity);
+}
+
+static void _reset_projection(Explorer &e) {
+  (*e.projection).invalidate();
+  mset_present_reset(e.display);
 }
 #endif
 
@@ -194,11 +242,15 @@ static bool _apply_palette(Explorer &e) {
       update_color_table(e.palette, e.ramp);
       e.adjustment_pending = !e.raster.step && !e.raster.motion.active &&
                              !e.raster.fading && e.raster.keys && !e.workers.active;
-      if (!e.adjustment_pending) e.raster.adjust_filters(e.palette, e.ramp);
+      if (!e.adjustment_pending) {
+        e.raster.adjust_filters(e.palette, e.ramp);
+        _reset_projection(e);
+      }
       return true;
     }
     e.adjustment_pending = false;
     e.key_epoch++;
+    _reset_projection(e);
   }
 #endif
   if (!e.ramp.generate(*settings)) {

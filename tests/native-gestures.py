@@ -68,7 +68,9 @@ with tempfile.TemporaryDirectory(prefix="mset-gesture-") as temp:
         tar.extractall(tree, filter="data")
     main = tree / "native/main.x"
     source = main.read_text()
-    loop = "  while (app.frame()) {"
+    loop = "  while (menu ? menu.frame() : app.frame()) {"
+    if loop not in source:
+        loop = "  while (app.frame()) {"
     draw = "    if (!_draw_frame(viewer)) return 1;"
     assert source.count(loop) == source.count(draw) == 1
     if args.edges:
@@ -86,11 +88,13 @@ with tempfile.TemporaryDirectory(prefix="mset-gesture-") as temp:
         with (tree / "native/mac.m").open("a") as mac:
             mac.write("\n" + (root / "tests/native-gestures.m.in").read_text())
     else:
-        source = source.replace("with App, Ui;", 'with Offscreen, Ui;\n#include <unistd.h>')
+        source = source.replace('import "x2cui" with App, AppMenu, Ui;', 'import "x2cui" with App, Offscreen, Ui;')
+        source = source.replace('import "x2cui" with App, Ui;', 'import "x2cui" with App, Offscreen, Ui;')
+        source = '#include <unistd.h>\n' + source
         fixture = (root / "tests/native-gestures-offscreen.x.in").read_text()
         timing = measure.replace("START_INPUT", "").replace("INPUT_FINISHED", "sent == 48")
-        start = source.index("int main(void) {")
-        end = source.index("static bool _draw_frame", start)
+        start = source.index("int main(")
+        end = source.index("static bool _draw_frame(Explorer", start)
         source = source[:start] + fixture.replace("TEST_SETUP", setup).replace("TEST_MEASURE", timing) + source[end:]
     main.write_text(source)
     subprocess.run(["make", "native"], cwd=tree, stdout=subprocess.DEVNULL, check=True)

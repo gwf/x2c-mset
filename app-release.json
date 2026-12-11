@@ -2,8 +2,8 @@
   "id": "org.flake.mset",
   "slug": "mset",
   "name": "mset",
-  "version": "0.2.6",
-  "build": "3",
+  "version": "0.2.7",
+  "build": "4",
   "homepage": "https://flake.org/apps/mset/",
   "description": "Interactive Mandelbrot explorer\nPan, zoom, adjust palettes, and share or export the current view.",
   "linux": {
