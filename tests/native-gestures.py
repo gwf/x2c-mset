@@ -57,9 +57,16 @@ measure = """
     if (finished && now - finished > .4) break;
     cui_request_redraw(viewer.ui);
 """
-ends = [(-1.6966552734375, .79998779296875, 32),
-        (-.5192642249263757, .47632616884095325, 5.11729180433479),
-        (-.5192642249263757, .47689867625542554, 40.93833443467833)]
+# The same logical window can use a 1x or 2x pixel grid. Zoom snaps
+# the camera differently on each grid, so keep exact endpoints for both.
+ends = {
+    (768, 512): [(-1.6966552734375, .79998779296875, 32),
+                 (-.5186917175119035, .47632616884095325, 5.11729180433479),
+                 (-.5186917175119035, .47632616884095325, 40.93833443467833)],
+    (1536, 1024): [(-1.6966552734375, .79998779296875, 32),
+                   (-.5192642249263757, .47632616884095325, 5.11729180433479),
+                   (-.5192642249263757, .47689867625542554, 40.93833443467833)],
+}
 
 with tempfile.TemporaryDirectory(prefix="mset-gesture-") as temp:
     tree = Path(temp)
@@ -112,7 +119,10 @@ with tempfile.TemporaryDirectory(prefix="mset-gesture-") as temp:
             if args.interrupt:
                 assert any(line.startswith("TURN ") for line in output.splitlines()), "no interrupted pass"
             frames = [list(map(float, line.split()[1:])) for line in output.splitlines() if line.startswith("FRAME ")]
-            assert len(frames) >= 2 and all(row[-2:] == [1536, 1024] for row in frames)
+            assert len(frames) >= 2, (kind, output)
+            size = tuple(frames[0][-2:])
+            assert size in ends and (args.window or size == (1536, 1024)), (kind, size)
+            assert all(tuple(row[-2:]) == size for row in frames), (kind, output)
             origin = next(list(map(float, line.split()[1:])) for line in output.splitlines()
                           if line.startswith("ORIGIN "))
             if mode >= 3:
@@ -123,9 +133,10 @@ with tempfile.TemporaryDirectory(prefix="mset-gesture-") as temp:
             elif args.edges and mode == 1:
                 end = (-1.599609375, .7998046875, 4)
             else:
-                end = ends[mode]
+                end = ends[size][mode]
             assert all(abs(a-b) < 1e-8 for a, b in zip(frames[-1][1:4], end)), (frames[-1], end)
             gaps = sorted(1000*(b[0]-a[0]) for a, b in zip(frames, frames[1:]))
             print(json.dumps(dict(revision=args.revision, run=run+1, kind=kind, edges=args.edges, interrupted=args.interrupt, cameras=len(frames),
                                   host="AppKit" if args.window else "offscreen",
+                                  rasterWidth=int(size[0]), rasterHeight=int(size[1]),
                                   medianMs=statistics.median(gaps), p95Ms=gaps[math.ceil(.95*len(gaps))-1])), flush=True)
