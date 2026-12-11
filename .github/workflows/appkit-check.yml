@@ -1,4 +1,4 @@
-name: MSet isolated AppKit check with backing-scale fix
+name: MSet isolated gestures and live-frame PNG export
 on:
   push:
     branches: [codex/mset-appkit-check]
@@ -9,7 +9,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 14
     steps:
-      - name: Export a settled live MSet frame through the native save panel
+      - name: Check native gestures and export a settled live frame to a test path
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
@@ -23,23 +23,23 @@ jobs:
           from pathlib import Path
           native = Path('native/mac.m')
           source = native.read_text()
-          marker = '    if ([panel runModal] != NSModalResponseOK) return;'
-          assert source.count(marker) == 1
-          modal = '''    NSString *directory = NSProcessInfo.processInfo.environment[@"MSET_TEST_EXPORT_DIR"];
-              NSTimer *answer = nil;
+          marker = '    NSSavePanel *panel = NSSavePanel.savePanel;'
+          end = '    NSData *data = [bitmap(pixels,width,height) representationUsingType:NSBitmapImageFileTypePNG properties:@{}];'
+          begin_index = source.index(marker)
+          end_index = source.index(end, begin_index)
+          destination = '''    NSURL *destination;
+              NSString *directory = NSProcessInfo.processInfo.environment[@"MSET_TEST_EXPORT_DIR"];
               if (directory) {
-                  panel.directoryURL = [NSURL fileURLWithPath:directory isDirectory:YES];
-                  __block int calls = 0;
-                  answer = [NSTimer timerWithTimeInterval:.3 repeats:YES block:^(NSTimer *timer) {
-                      if (++calls == 16) { [timer invalidate]; [panel cancel:nil]; }
-                      else if (calls >= 3) [panel ok:nil];
-                  }];
-                  [NSRunLoop.mainRunLoop addTimer:answer forMode:NSModalPanelRunLoopMode];
+                  destination = [[NSURL fileURLWithPath:directory isDirectory:YES] URLByAppendingPathComponent:@"mandelbrot.png"];
+              } else {
+                  NSSavePanel *panel = NSSavePanel.savePanel;
+                  panel.nameFieldStringValue = @"mandelbrot.png";
+                  if ([panel runModal] != NSModalResponseOK) return;
+                  destination = panel.URL;
               }
-              NSModalResponse response = [panel runModal];
-              [answer invalidate];
-              if (response != NSModalResponseOK) return;'''
-          native.write_text(source.replace(marker, modal))
+          '''
+          source = source[:begin_index] + destination + source[end_index:]
+          native.write_text(source.replace('[data writeToURL:panel.URL', '[data writeToURL:destination'))
           harness = Path('tests/native-gestures.py')
           source = harness.read_text()
           marker = 'timing = measure.replace("START_INPUT", "test_inputs(viewer.window, mode);")'
