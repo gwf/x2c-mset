@@ -10,10 +10,7 @@ prefix=$(cd "$1" && pwd)
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/mset-toolchain.XXXXXX")
 echo "Building in $scratch"
 git -C "$scratch" init -q
-revision=9f18f2bf3064c9dba3cbef041602560394dfe8a0
-if [ "${GPU:-0}" = 1 ]; then
-    revision=c897f62f348b9817f838ec24a6236b0bd37cca0e
-fi
+revision=8344026f0b9f99d9c9c028a14664cf092a53ed44
 git -C "$scratch" fetch -q --depth=1 https://github.com/gwf/x2c.git "$revision"
 git -C "$scratch" checkout -q --detach FETCH_HEAD
 cd "$scratch"
@@ -23,6 +20,8 @@ make build-safe
 make install PREFIX="$prefix"
 make -C packages/x2cui X2C="$prefix/bin/x2c" bundle
 "$prefix/bin/x2c" install packages/x2cui/builds/bundle/x2cui-native.tar.gz
+make -C packages/app_update X2C="$prefix/bin/x2c" bundle
+"$prefix/bin/x2c" install packages/app_update/builds/bundle/app_update-native.tar.gz
 if [ "$#" -eq 1 ]; then
     make wasm-runtime
     make -C packages/x2cui X2C="$prefix/bin/x2c" builds/web/gallery.rsp

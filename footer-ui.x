@@ -10,7 +10,7 @@ enum {
   STOPS, CYCLES, PHASE, SATURATION, CONTRAST, BRIGHTNESS,
   ACCEPT_PALETTE, RESET_PALETTE, CANCEL_PALETTE, REPO_LINK, CONTROL_COUNT
 };
-enum { PALETTE_CHANGED = CONTROL_COUNT };
+enum { PALETTE_CHANGED = CONTROL_COUNT, CHECK_FOR_UPDATES };
 enum { INFO_OPEN = 1, PALETTE_OPEN = 2 };
 
 static cui_rect bounds[CONTROL_COUNT];
@@ -446,6 +446,12 @@ static void _info_card(Ui ui, float width, float height) {
         // Short canvases drop the row descriptions, and the smallest drop the instructions too.
         if (height >= 280)
           ui.secondary("Drag to pan. Scroll or pinch to zoom. Edit the color map at the bottom.");
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+        if (ui.button("Check for Updates...")) {
+          ui.popover_close("info");
+          _changed(CHECK_FOR_UPDATES);
+        }
+#endif
         if (!tight) ui.gap(4);
         ui.column (width: fill, gap: 0) {
           const char *posted = "Share this view";

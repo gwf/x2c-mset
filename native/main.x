@@ -5,6 +5,7 @@ import "x2cui" with App, AppMenu, Ui;
 #include <stdio.h>
 #include <string.h>
 #include "app-identity.h"
+#include "app-update-dialog.x"
 #include <stdlib.h>
 #include "../canvas.x"
 #include "host.h"
@@ -20,6 +21,7 @@ typedef struct GpuDisplay *GpuDisplay;
 typedef struct Explorer {
   Raster raster;
   NativeWorkers workers;
+  AppUpdateDialog updates;
   ColorRamp ramp;
   Ui ui;
   void *window;
@@ -66,7 +68,9 @@ int main(int argc, char **argv) {
   app.set_title_visible(false);
   Ui ui = app.ui();
   ui.set_theme(CUI_THEME_DARK);
+  auto AppUpdateDialog updates = AppUpdateDialog.new(APP_ID, APP_SLUG, APP_HOMEPAGE, APP_VERSION, APP_BUILD, APP_COMMIT);
   Explorer viewer = {
+    .updates = updates,
     .ui = ui, .window = cui_app_native_window(app),
     .nav = home_navigation(),
   };
@@ -91,11 +95,12 @@ int main(int argc, char **argv) {
   // layout and its existing About controls in the footer.
   auto AppMenu menu = NULL;
 #ifdef __APPLE__
-  menu = AppMenu.open(app, APP_NAME, APP_VERSION, false);
+  menu = AppMenu.open_with_updates(app, APP_NAME, APP_VERSION, false);
 #endif
   while (menu ? menu.frame() : app.frame()) {
     if (menu) menu.draw();
     if (!_draw_frame(viewer)) return 1;
+    updates.draw(menu, ui);
   }
   return 0;
 }
@@ -236,6 +241,7 @@ static bool _upload_texture(Explorer &e) {
 static bool _handle_controls(Explorer &e, unsigned events, double max_zoom) {
   if (events & (1u << FULLSCREEN)) mset_fullscreen(e.window);
   if (events & (1u << DEPTH)) e.nav.depth(footer_depth(), max_zoom);
+  if (events & (1u << CHECK_FOR_UPDATES)) e.updates.check();
   if (footer_palette_changed(events) && !_apply_palette(e)) return false;
   _share(e, events);
   return true;
@@ -283,6 +289,7 @@ static void _apply_move(Explorer &e) {
 
 static void _pinch_at(void *user, double x, double y, double factor, bool begin, bool end) {
   Explorer *e = user;
+  if (e.updates.visible) return;
   if (begin) e.gesture.release(-1);
   if (begin && !e.gesture.count &&
       e.gesture.press(e.ui, -1, x, y, e.raster.camera.width, e.raster.camera.height, true))
@@ -293,6 +300,7 @@ static void _pinch_at(void *user, double x, double y, double factor, bool begin,
 
 static bool _viewer_input(Ui ui, const cui_input_event *ev, void *user) {
   Explorer *e = user;
+  if (e.updates.visible) return false;
   switch (ev.kind) {
   case CUI_INPUT_MOUSE_MOVE: {
     if (!e.gesture.count) footer_mouse_focus();
