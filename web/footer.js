@@ -29,7 +29,7 @@ const initialValues = sharedPalette ?? [defaultPalette.seed, defaultPalette.rota
 
 export function initialColors() { return initialValues.join(','); }
 
-export async function mountFooter(viewport, setPalette, readRamp, setDepth, viewFragment, zoomView, beginMove, moveView) {
+export async function mountFooter(viewport, setPalette, readRamp, setDepth, viewFragment, zoomView, beginMove, moveView, gpuSnapshot) {
   const byId = id => document.getElementById(id);
   const overlay = byId('controls-overlay'), canvas = viewport.querySelector('canvas');
   const elements = names.map(name => name === 'depth' ? viewport.querySelector('.zoom-slider') : byId(name));
@@ -72,23 +72,41 @@ export async function mountFooter(viewport, setPalette, readRamp, setDepth, view
   // Copy the displayed fractal at its canvas resolution.
   // Encoding synchronously keeps sharing and clipboard writes inside the
   // click, which Safari requires.
-  function snapshot() {
-    const copy = document.createElement('canvas');
-    copy.width = canvas.width; copy.height = canvas.height;
-    const ctx = copy.getContext('2d');
-    ctx.drawImage(canvas, 0, 0);
-    const bytes = atob(copy.toDataURL('image/png').split(',')[1]);
+  function encode(canvas) {
+    const bytes = atob(canvas.toDataURL('image/png').split(',')[1]);
     const data = new Uint8Array(bytes.length);
     for (let i = 0; i < bytes.length; i++) data[i] = bytes.charCodeAt(i);
     const name = 'mandelbrot-' + new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-') + '.png';
     return new File([data], name, {type: 'image/png'});
   }
-  function downloadImage() {
-    const file = snapshot(), link = document.createElement('a');
+  function snapshot() {
+    const copy = document.createElement('canvas');
+    copy.width = canvas.width; copy.height = canvas.height;
+    const ctx = copy.getContext('2d');
+    const pixels = gpuSnapshot?.();
+    if (pixels) return pixels.then(image => {
+      copy.width = image.width;
+      copy.height = image.height;
+      ctx.putImageData(image, 0, 0);
+      return encode(copy);
+    });
+    ctx.drawImage(canvas, 0, 0);
+    return encode(copy);
+  }
+  function sendDownload(file) {
+    const link = document.createElement('a');
     link.href = URL.createObjectURL(file);
     link.download = file.name;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
+  function snapshotError(error) {
+    document.getElementById('viewer-error').textContent = error.message;
+  }
+  function downloadImage() {
+    const file = snapshot();
+    if (file instanceof File) sendDownload(file);
+    else file.then(sendDownload).catch(snapshotError);
   }
   // Phones and tablets share the image and link through the system share
   // sheet. Desktop share sheets do not offer X, so copy the image and open
@@ -96,10 +114,17 @@ export async function mountFooter(viewport, setPalette, readRamp, setDepth, view
   const postText = 'A corner of the Mandelbrot set I found. Make your own:';
   function postView() {
     const file = snapshot(), link = viewerURL(viewFragment(), true);
-    if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({files: [file]})) {
-      navigator.share({files: [file], text: postText + ' ' + link}).catch(() => {});
-      return;
-    }
+    if (matchMedia('(pointer: coarse)').matches && navigator.canShare) {
+      const share = image => {
+        if (navigator.canShare({files: [image]}))
+          navigator.share({files: [image], text: postText + ' ' + link}).catch(() => {});
+        else postDesktop(image, link);
+      };
+      if (file instanceof File) share(file);
+      else file.then(share).catch(snapshotError);
+    } else postDesktop(file, link);
+  }
+  function postDesktop(file, link) {
     let copied = false;
     try {
       navigator.clipboard.write([new ClipboardItem({'image/png': file})]).catch(() => {

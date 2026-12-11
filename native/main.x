@@ -9,6 +9,7 @@ import "x2cui" with App, AppMenu, Ui;
 #include "../canvas.x"
 #include "host.h"
 #include "time.x"
+#include "gpu-present.h"
 
 typedef struct Explorer {
   Raster raster;
@@ -23,6 +24,13 @@ typedef struct Explorer {
   cui_vec2 pointer, down;
   double last_click, last_camera_change, last_zoom_change, density;
   Navigation nav;
+#ifdef MSET_GPU
+  IndexedPalette *indexed;
+  MsetGpuDisplay *display;
+  MapSettings palette;
+  unsigned palette_revision, key_epoch;
+  bool adjustment_pending;
+#endif
 } Explorer;
 
 int main(int argc, char **argv) {
@@ -30,8 +38,22 @@ int main(int argc, char **argv) {
     printf("%s %s\n", APP_NAME, APP_VERSION);
     return 0;
   }
-  App app = auto App.open(title: APP_NAME, app_id: APP_ID, width: 768, height: 512, min_width: 320, min_height: 240,
-                          hidden: getenv("CUI_SCREENSHOT") != NULL);
+  auto App app = NULL;
+  bool hidden = getenv("CUI_SCREENSHOT") != NULL;
+#ifdef MSET_GPU
+  IndexedPalette indexed = {0};
+  MsetGpuDisplay *display = NULL;
+  if (!hidden && getenv("MSET_GPU")) {
+    app = _open(hidden, CUI_RENDERER_EXTERNAL);
+    if (app) display = mset_present_open(app);
+    if (!display) {
+      fprintf(stderr, "Could not start GPU rendering. Using the existing renderer.\n");
+      app = app.close();
+    }
+  }
+#endif
+  if (!app) app = _open(hidden, CUI_RENDERER_AUTO);
+  if (!app) return 1;
   app.set_title_visible(false);
   Ui ui = app.ui();
   ui.set_theme(CUI_THEME_DARK);
@@ -39,6 +61,10 @@ int main(int argc, char **argv) {
     .ui = ui, .window = cui_app_native_window(app),
     .nav = home_navigation(),
   };
+#ifdef MSET_GPU
+  viewer.display = display;
+  if (display) viewer.ramp.indexed = viewer.indexed = &indexed;
+#endif
   if (!_apply_palette(viewer)) return 1;
   void *pinch = mset_install_pinch(viewer.window, _pinch_at, &viewer);
   defer mset_remove_pinch(pinch);
@@ -61,6 +87,10 @@ int main(int argc, char **argv) {
   return 0;
 }
 
+static App _open(bool hidden, cui_renderer_kind renderer) =>
+  App.open(title: APP_NAME, app_id: APP_ID, width: 768, height: 512, min_width: 320, min_height: 240,
+           hidden: hidden, renderer: renderer);
+
 static bool _draw_frame(Explorer &e) {
   double now = Time.monotonic().total_seconds();
   cui_vec2 size = e.ui.viewport_size();
@@ -75,7 +105,14 @@ static bool _draw_frame(Explorer &e) {
   if (w != e.raster.camera.width || h != e.raster.camera.height) e.gesture.count = 0;
   unsigned generation = e.raster.generation;
   double scale = e.raster.camera.scale;
-  if (!e.nav.frame(e.raster, w, h, *mandelbrot_footer_state(), e.ramp)) {
+  Camera camera = e.nav.camera(w, h);
+#ifdef MSET_GPU
+  if (e.adjustment_pending && !e.raster.camera.same_view(camera)) {
+    e.raster.adjust_filters(e.palette, e.ramp);
+    e.adjustment_pending = false;
+  }
+#endif
+  if (!e.raster.set_view(camera, *mandelbrot_footer_state(), e.ramp)) {
     fprintf(stderr, "Could not allocate the view.\n");
     return false;
   }
@@ -87,17 +124,37 @@ static bool _draw_frame(Explorer &e) {
   if (!e.raster.covered || now - e.last_zoom_change >= .05)
     e.workers.frame(e.raster, still < 1.0 / 30 ? 0 : .005,
                     still < .05 ? MOTION_WORKERS : e.workers.capacity);
-  if (e.raster.present(now, .5) && !_upload_texture(e)) return false;
+  bool changed = e.raster.present(now, .5);
+#ifdef MSET_GPU
+  if (e.display) _present_gpu(e, w, h, changed);
+  else
+#endif
+  if (changed && !_upload_texture(e)) return false;
 
   double max_zoom = e.nav.max_zoom(w, h);
   footer_set_view(log(e.nav.zoom) / log(max_zoom), mset_is_fullscreen(e.window));
   viewer_canvas(e.ui, size, footer_reveal_at(e.ui, now), e.ramp, _paint, &e);
   unsigned events = footer_events();
   if (events && !_handle_controls(e, events, max_zoom)) return false;
+#ifdef MSET_GPU
+  if (e.display && mset_present_pending(e.display)) cui_request_redraw(e.ui);
+#endif
   if (e.raster.motion.active || e.raster.fading || e.workers.active || e.raster.step || events)
     cui_request_redraw(e.ui);
   return true;
 }
+
+#ifdef MSET_GPU
+static void _present_gpu(Explorer &e, int w, int h, bool changed) {
+  Raster *r = &e.raster;
+  bool settled = !r.step && !r.motion.active && !r.fading && r.keys;
+  if (settled && changed) update_color_table(*mandelbrot_footer_state(), e.ramp);
+  uint64_t revision = ((uint64_t)r.generation << 32) | e.key_epoch;
+  mset_present_image(e.display, w, h, e.raster.shown(), changed, revision,
+    settled ? r.keys : NULL, e.indexed->adjusted,
+    (FIRST_COLOR + e.ramp.count * SEGMENT_COLORS + 255) / 256, e.palette_revision);
+}
+#endif
 
 static bool _upload_texture(Explorer &e) {
   int w = e.raster.camera.width, h = e.raster.camera.height;
@@ -126,6 +183,24 @@ static bool _handle_controls(Explorer &e, unsigned events, double max_zoom) {
 
 static bool _apply_palette(Explorer &e) {
   MapSettings *settings = mandelbrot_footer_state();
+#ifdef MSET_GPU
+  if (e.display) {
+    bool same_keys = e.ramp.count && e.palette.seed == settings->seed &&
+      e.palette.rotation == settings->rotation && e.palette.stops == settings->stops &&
+      e.palette.cycles == settings->cycles && e.palette.contrast == settings->contrast;
+    e.palette = *settings;
+    e.palette_revision++;
+    if (same_keys) {
+      update_color_table(e.palette, e.ramp);
+      e.adjustment_pending = !e.raster.step && !e.raster.motion.active &&
+                             !e.raster.fading && e.raster.keys && !e.workers.active;
+      if (!e.adjustment_pending) e.raster.adjust_filters(e.palette, e.ramp);
+      return true;
+    }
+    e.adjustment_pending = false;
+    e.key_epoch++;
+  }
+#endif
   if (!e.ramp.generate(*settings)) {
     fprintf(stderr, "Could not generate the mset palette.\n");
     return false;
@@ -228,10 +303,18 @@ static void _share(Explorer &e, unsigned events) {
            s.contrast, s.brightness);
   if (events & (1u << COPY_LINK)) mset_copy_view(e.ui, fragment, false);
   if (events & (1u << COPY_EMBED)) mset_copy_view(e.ui, fragment, true);
-  if (events & (1u << POST_VIEW))
-    mset_post(e.window, fragment, e.raster.shown(), e.raster.camera.width, e.raster.camera.height);
-  if (events & (1u << DOWNLOAD_IMAGE))
-    mset_save_image(e.raster.shown(), e.raster.camera.width, e.raster.camera.height);
+  if (events & (1u << POST_VIEW)) {
+#ifdef MSET_GPU
+    if (!e.display || !mset_present_export(e.display, e.window, true, fragment))
+#endif
+      mset_post(e.window, fragment, e.raster.shown(), e.raster.camera.width, e.raster.camera.height);
+  }
+  if (events & (1u << DOWNLOAD_IMAGE)) {
+#ifdef MSET_GPU
+    if (!e.display || !mset_present_export(e.display, e.window, false, NULL))
+#endif
+      mset_save_image(e.raster.shown(), e.raster.camera.width, e.raster.camera.height);
+  }
   if (events & (1u << AUTHOR_LINK)) mset_open_url("https://flake.org");
   if (events & (1u << REPO_LINK)) mset_open_url("https://github.com/gwf/x2c-mset");
   if (events & (1u << X2C_LINK)) mset_open_url("https://x2c-lang.dev");

@@ -29,6 +29,23 @@ On macOS, `make native` builds `builds/mset.app` and the command-line entry poin
 
 On Linux, `make native` builds `builds/mset` and `make native-dist` produces the installable Debian package.
 
+### Preview GPU rendering
+
+Use the matching x2c toolchain with `gpu` and its CUI adapter installed.
+To include them in a fresh toolchain, run `GPU=1 tools/build-toolchain`
+with the installation path. Use that path as `X2C_HOME`.
+
+```sh
+make GPU=1 native web-build
+MSET_GPU=1 builds/mset
+python3 tools/serve.py --port 4416 builds/viewer
+```
+
+Open `shared.html?gpu&page` in Chrome with WebGPU and Memory64. The GPU
+viewer caches the settled palette indices and applies brightness and
+saturation changes on the GPU. PNG export copies the visible fractal.
+The regular viewer launches with the existing renderer.
+
 ### Share a view
 
 A copied link or iframe carries the camera coordinates, magnification, and palette settings. The web viewer uses its current URL. Downloaded native apps share through `https://flake.org/apps/mset/`. When launched with `make run`, the native app shares through the local server. Local links work on the same machine while the server is running.
@@ -49,7 +66,7 @@ make web
 
 For a native-only Ubuntu 24.04 build, install `build-essential clang cmake git curl python3 pkg-config libgl-dev libx11-dev libglib2.0-dev`. Run `tools/build-toolchain "$PWD/builds/toolchain" --native-only`, set `X2C_HOME` to that directory, and run `make native-dist`.
 
-The setup script builds x2c and both x2cui targets from x2c revision `9f18f2bf3064c9dba3cbef041602560394dfe8a0`. The x2cui dependency manifest pins CUI at `532c9c23fcbc`. Use a new destination directory for each install. No sibling source checkout is required.
+The ordinary setup script builds x2c and both x2cui targets from x2c revision `9f18f2bf3064c9dba3cbef041602560394dfe8a0`. The x2cui dependency manifest pins CUI at `532c9c23fcbc`. Use a new destination directory for each install. No sibling source checkout is required.
 
 ## Verify and package
 

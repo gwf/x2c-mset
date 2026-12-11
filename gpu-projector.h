@@ -1,0 +1,32 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <webgpu/webgpu.h>
+
+typedef struct MsetGpuProjector MsetGpuProjector;
+
+/* The target format is the host's drawable format. The projector borrows
+ * the device and owns the retained fractal textures. */
+MsetGpuProjector *mset_gpu_create(WGPUDevice device, WGPUTextureFormat target);
+void mset_gpu_destroy(MsetGpuProjector *projector);
+
+/* A revision identifies a settled key plane. Brightness and saturation
+ * changes reuse the key texture and upload only the RGBA palette table. */
+bool mset_gpu_palette(MsetGpuProjector *projector, WGPUCommandEncoder encoder,
+                      int width, int height, uint64_t revision, const uint16_t *keys,
+                      const void *palette, int rows);
+
+/* Upload an existing software frame for native refinement. */
+bool mset_gpu_pixels(MsetGpuProjector *projector, int width, int height, const void *rgba);
+
+/* Display the last recorded fractal. The host composites its UI after this pass. */
+void mset_gpu_show(MsetGpuProjector *projector, WGPUCommandEncoder encoder,
+                   WGPUTextureView target);
+
+/* A snapshot callback borrows the mapped bytes for its duration. NULL pixels
+ * signals a failed copy. This operation is for explicit image export. */
+typedef void (*MsetGpuRead)(void *context, const void *pixels, uint32_t width,
+                            uint32_t height, uint32_t stride);
+bool mset_gpu_snapshot(MsetGpuProjector *projector, WGPUCallbackMode mode,
+                        MsetGpuRead read, void *context);

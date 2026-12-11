@@ -10,7 +10,11 @@ prefix=$(cd "$1" && pwd)
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/mset-toolchain.XXXXXX")
 echo "Building in $scratch"
 git -C "$scratch" init -q
-git -C "$scratch" fetch -q --depth=1 https://github.com/gwf/x2c.git 9f18f2bf3064c9dba3cbef041602560394dfe8a0
+revision=9f18f2bf3064c9dba3cbef041602560394dfe8a0
+if [ "${GPU:-0}" = 1 ]; then
+    revision=c897f62f348b9817f838ec24a6236b0bd37cca0e
+fi
+git -C "$scratch" fetch -q --depth=1 https://github.com/gwf/x2c.git "$revision"
 git -C "$scratch" checkout -q --detach FETCH_HEAD
 cd "$scratch"
 export X2C_CACHE_DIR="$scratch/cache"
@@ -27,6 +31,13 @@ if [ "$#" -eq 1 ]; then
     cp builds/wasm/libx2c.a "$prefix/lib/wasm/"
     cp -R "$cui/include" "$prefix/packages/x2cui/wasm/"
     cp "$cui/lib/libcui.a" packages/x2cui/builds/web/libx2cui.a "$prefix/packages/x2cui/wasm/lib/"
+fi
+if [ "${GPU:-0}" = 1 ]; then
+    target=stage
+    if [ "$#" -eq 2 ]; then target=native-stage; fi
+    make -C packages/gpu "$target" PREFIX="$prefix" X2C="$prefix/bin/x2c" \
+        WASM_RUNTIME="$prefix/lib/wasm/libx2c.a"
+    make -C packages/gpu/cui "$target" PREFIX="$prefix"
 fi
 cd /
 rm -rf "$scratch"

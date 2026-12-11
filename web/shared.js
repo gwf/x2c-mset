@@ -6,6 +6,7 @@ import {mountFooter, initialColors} from './footer.js';
 
 const canvas = document.querySelector('canvas'), viewport = canvas.closest('main');
 const slider = document.querySelector('.zoom-slider');
+const gpuCanvas = document.getElementById('gpu-projection');
 const fullscreen = document.querySelector('#fullscreen');
 const params = new URLSearchParams(location.search);
 if (parent !== window) viewport.classList.add('embedded');
@@ -20,6 +21,7 @@ const core = await createRenderer({onAbort: reason => report('The viewer stopped
     throw error;
   });
 let projector, projecting = false, newPass = false, cachedDraws = 0;
+let gpuReady = false, gpuRevision = 0, gpuPaletteFrames = 0;
 if (!params.has('software')) {
   try { projector = createProjector(core); }
   catch (error) { console.warn('Using the software projector.', error); }
@@ -51,6 +53,7 @@ function syncLink() {
 
 function paint() {
   if (projecting || !core._view_present(performance.now() / 1000, fade)) return;
+  gpuCanvas.hidden = true;
   const at = Number(core._view_pixels());
   const bytes = new Uint8ClampedArray(core.HEAPU8.buffer, at, canvas.width * canvas.height * 4);
   software.putImageData(new ImageData(bytes, canvas.width, canvas.height), 0, 0);
@@ -77,7 +80,7 @@ function publish() {
     if (!projecting) projector?.cache();
     if (!projecting && !core._view_fading() && !core._view_step() && !completed) {
       completed = true;
-      projector?.adjust(ctx);
+      adjustProjection();
       performance.mark('shared-done');
     }
   });
@@ -131,6 +134,8 @@ for (let i = 0; i < Math.min(6, navigator.hardwareConcurrency || 1); i++) {
 function update(preserveCenter = false) {
   if (failed) return;
   applyAdjustment();
+  gpuRevision++;
+  gpuCanvas.hidden = true;
   projector?.cameraChanged();
   projecting = newPass = false;
   if (!core._view_frame(canvas.width, canvas.height, preserveCenter))
@@ -140,6 +145,47 @@ function update(preserveCenter = false) {
   controls?.refresh();
   if (!wheelIdle) syncLink();
   dispatch();
+}
+
+function adjustProjection() {
+  if (gpuReady && core._mset_web_gpu_palette(canvas.width, canvas.height, gpuRevision,
+                                           performance.now() / 1000)) {
+    gpuPaletteFrames++;
+    gpuCanvas.hidden = false;
+    return true;
+  }
+  gpuCanvas.hidden = true;
+  return projector?.adjust(ctx);
+}
+
+function startGpuProjection(now) {
+  const state = core._mset_web_gpu_tick(canvas.width, canvas.height, now / 1000);
+  if (!state) requestAnimationFrame(startGpuProjection);
+  else if (state > 0) {
+    gpuReady = true;
+    if (completed && !pendingWorkers) adjustProjection();
+  }
+}
+
+let snapshotPending;
+function gpuSnapshot() {
+  if (gpuCanvas.hidden) return null;
+  if (snapshotPending) return snapshotPending;
+  const width = gpuCanvas.width, height = gpuCanvas.height;
+  if (!core._mset_web_gpu_snapshot()) return Promise.reject(Error('Could not copy the displayed image.'));
+  snapshotPending = new Promise((resolve, reject) => {
+    function read() {
+      const status = core._mset_web_gpu_snapshot_status();
+      if (!status) { requestAnimationFrame(read); return; }
+      if (status < 0) { reject(Error('Could not copy the displayed image.')); return; }
+      const ptr = Number(core._mset_web_gpu_snapshot_pixels());
+      const pixels = new Uint8ClampedArray(core.HEAPU8.slice(ptr, ptr + width * height * 4));
+      core._mset_web_gpu_snapshot_end();
+      resolve(new ImageData(pixels, width, height));
+    }
+    requestAnimationFrame(read);
+  }).finally(() => { snapshotPending = null; });
+  return snapshotPending;
 }
 
 let colorKey, adjustedDisplay = false;
@@ -164,7 +210,7 @@ function paletteChanged(values) {
   const key = [seed, rotation, stops, cycles, contrast].join(',');
   if (key === colorKey) {
     core._view_adjust(saturation, brightness);
-    if (completed && !pendingWorkers && projector?.adjust(ctx)) {
+    if (completed && !pendingWorkers && adjustProjection()) {
       adjustedDisplay = true;
       syncLink();
       return;
@@ -173,6 +219,8 @@ function paletteChanged(values) {
     paint();
   } else {
     colorKey = key;
+    gpuRevision++;
+    gpuCanvas.hidden = true;
     if (!core._view_palette(seed, rotation, stops, cycles, saturation, contrast, brightness))
       throw Error('Could not generate the palette.');
   }
@@ -187,6 +235,7 @@ function resize() {
   if (canvas.width === w && canvas.height === h && core._view_pixels()) return;
   controls?.cancelGesture();
   canvas.width = w; canvas.height = h;
+  gpuCanvas.width = w; gpuCanvas.height = h;
   if (bitmap) { software.canvas.width = w; software.canvas.height = h; }
   // Fit the raster to the new pixel grid without changing the shared camera coordinates.
   update(true);
@@ -223,6 +272,7 @@ function zoomView(x, y, octaves) {
     else { syncLink(); dispatch(); }
   }, 50);
   applyAdjustment();
+  gpuCanvas.hidden = true;
   core._view_scroll(x, y, octaves);
   if (projector?.draw(ctx, fade, newPass)) {
     projecting = true;
@@ -269,11 +319,13 @@ if (linked?.length >= 2 && linked.slice(0,2).every(Number.isFinite) && scale > 0
 } else if (linked?.length === 3 && linked.every(Number.isFinite) && linked[2] >= 1) core._view_seek(...linked);
 paletteChanged(initialColors());
 resize();
+if (params.has('gpu') && !params.has('software') && navigator.gpu && core._mset_web_gpu_tick)
+  requestAnimationFrame(startGpuProjection);
 new ResizeObserver(resize).observe(canvas);
 window.onhashchange = () => location.reload();
-controls = await mountFooter(viewport, paletteChanged, readRamp, setDepth, fragment, zoomView, beginMove, moveView);
+controls = await mountFooter(viewport, paletteChanged, readRamp, setDepth, fragment, zoomView, beginMove, moveView, gpuSnapshot);
 if (window.frameElement) parent.postMessage({snapshotReady:true}, location.origin);
 if (params.has('test')) window.sharedViewer = {
   seek(x,y,z) { core._view_seek(x,y,z); update(); },
-  stats: () => ({completed, pendingWorkers, points: core._view_points(), fading: !!core._view_fading(), step: core._view_step(), peakWorkers, transfers, cachedDraws}),
+  stats: () => ({completed, pendingWorkers, points: core._view_points(), fading: !!core._view_fading(), step: core._view_step(), peakWorkers, transfers, cachedDraws, gpuPaletteFrames}),
 };
