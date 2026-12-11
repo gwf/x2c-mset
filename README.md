@@ -48,6 +48,12 @@ zooming when those layers cover the view. PNG export copies the visible
 fractal.
 The regular viewer launches with the existing renderer.
 
+[The raster](render.x) computes and retains sample grids for all presenters.
+[The GPU projection plan](gpu-projection.x) gives each visible grid its
+placement, texture identity, and filter coefficients.
+[The WebGPU projector](projector.x) uploads those grids, applies the filters
+in two passes, and keeps the displayed image available for PNG export.
+
 ### Share a view
 
 A copied link or iframe carries the camera coordinates, magnification, and palette settings. The web viewer uses its current URL. Downloaded native apps share through `https://flake.org/apps/mset/`. When launched with `make run`, the native app shares through the local server. Local links work on the same machine while the server is running.
@@ -81,6 +87,10 @@ make dist
 ```
 
 The checks exercise native sampling after interrupted pans, deep zoom, native/Wasm pixel equality, palette controls, saved links, a cross-origin iframe, exported PNG pixels, and the desktop social-post payload. The footer checks compare eight reference images. To benchmark native refinement and gesture frame times against another revision, run `python3 tests/native-refinement.py <revision>`.
+
+With the GPU toolchain, run `make GPU=1 check-gpu` to check native WebGPU
+palette lookup, zoom, and readback. Run `MSET_GPU_TEST=1 make GPU=1 check`
+to include the browser WebGPU checks.
 
 `make dist` writes the macOS app and static web ZIPs to `builds/dist/`. Each includes third-party notices. `make serve` runs the source build without opening a browser.
 

@@ -44,3 +44,5 @@ typedef void (*MsetGpuRead)(void *context, const void *pixels, uint32_t width,
                             uint32_t height, uint32_t stride);
 bool mset_gpu_snapshot(MsetGpuProjector *projector, WGPUCallbackMode mode,
                         MsetGpuRead read, void *context);
+
+void *_mset_copy_snapshot(const unsigned char *pixels, uint32_t w, uint32_t h, uint32_t stride);

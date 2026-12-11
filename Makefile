@@ -63,9 +63,9 @@ WEB_RENDER_CC := $(WASM_CC)
 ifeq ($(GPU),1)
 WEB_GPU := $(GPU_PACKAGE)/wasm
 WEB_RENDER_CC := $(GPU_PACKAGE)/tools/wasm-cc
-WEB_RENDER_SOURCES += gpu-projector.c web/gpu-projector-bridge.c
-WEB_RENDER_DEPS := gpu-projector.h builds/gpu-projector-wgsl.h $(WEB_GPU)/builds/libgpu.a $(WEB_RENDER_CC)
-WEB_RENDER_FLAGS := --c-include-dir builds --c-include-dir "$(WEB_GPU)/src"
+WEB_RENDER_SOURCES += gpu-projection.x projector.x web/gpu-projector-bridge.x
+WEB_RENDER_DEPS := gpu-projector.h gpu-projector-layout.h builds/gpu-projector-wgsl.h $(WEB_GPU)/builds/libgpu.a $(WEB_RENDER_CC)
+WEB_RENDER_FLAGS := -D MSET_GPU --c-include-dir builds --c-include-dir "$(WEB_GPU)/src"
 WEB_RENDER_LINK := -sDEFAULT_TO_CXX "$(WEB_GPU)/builds/libgpu.a"
 WEB_RENDER_EXPORTS := $(WEB_RENDER_EXPORTS),_mset_web_gpu_tick,_mset_web_gpu_palette,_mset_web_gpu_snapshot,_mset_web_gpu_snapshot_status,_mset_web_gpu_snapshot_pixels,_mset_web_gpu_snapshot_end,_mset_web_gpu_zoom,_mset_web_gpu_fade,_mset_web_gpu_reset
 endif
@@ -85,7 +85,7 @@ WEB_RENDERER := $(if $(filter 1,$(GPU)),$(GPU_PACKAGE),stock)
 ifneq ($(WEB_RENDERER),$(shell cat "$(STILL_OUTPUT)/.renderer-config" 2>/dev/null))
 $(STILL_OUTPUT)/render.wasm: force-link
 endif
-$(STILL_OUTPUT)/render.wasm: $(WEB_RENDER_SOURCES) $(WEB_RENDER_DEPS) gpu-projector-layout.h Makefile web/wasm-cc $(WASM_RUNTIME) $(X2C)
+$(STILL_OUTPUT)/render.wasm: $(WEB_RENDER_SOURCES) $(WEB_RENDER_DEPS) Makefile web/wasm-cc $(WASM_RUNTIME) $(X2C)
 	mkdir -p "$(STILL_OUTPUT)" builds/obj/wasm/renderer
 	"$(X2C)" build --kind static-library -O2 -Xcc -msimd128 --package-dir "$(WASM_PACKAGES)" --cc "$(WEB_RENDER_CC)" --ar emar --meta-cc cc \
 	  -I "$(WASM_CUI_INCLUDE)" --c-include-dir "$(WASM_CUI_INCLUDE)" --c-include-dir "$(CURDIR)" $(WEB_RENDER_FLAGS) --build-dir builds/obj/wasm/renderer \
@@ -99,13 +99,13 @@ FOOTER_UI_EXPORTS := _footer_init,_footer_frame,_viewer_pointer,_viewer_cursor,_
 ifeq ($(wildcard $(STILL_OUTPUT)/footer-ui.js),)
 $(STILL_OUTPUT)/footer-ui.wasm: force-link
 endif
-$(STILL_OUTPUT)/footer-ui.wasm: web/footer-bridge.x canvas.x footer-ui.x footer.x palettes.x $(PRESET) web/footer-host.c web/wasm-cc Makefile $(WASM_RUNTIME) $(X2C) $(WASM_PACKAGES)/x2cui/wasm/lib/libx2cui.a $(WASM_PACKAGES)/x2cui/wasm/lib/libcui.a
+$(STILL_OUTPUT)/footer-ui.wasm: web/footer-bridge.x canvas.x footer-ui.x footer.x palettes.x $(PRESET) web/footer-host.x web/wasm-cc Makefile $(WASM_RUNTIME) $(X2C) $(WASM_PACKAGES)/x2cui/wasm/lib/libx2cui.a $(WASM_PACKAGES)/x2cui/wasm/lib/libcui.a
 	mkdir -p "$(STILL_OUTPUT)" "builds/obj/wasm/footer-ui"
 	"$(X2C)" build --kind static-library -O2 \
 	  --package-dir "$(WASM_PACKAGES)" --cc "$(WASM_CC)" --ar emar --meta-cc cc \
 	  -I "$(WASM_CUI_INCLUDE)" --c-include-dir "$(WASM_CUI_INCLUDE)" \
-	  --build-dir "builds/obj/wasm/footer-ui" --output "builds/obj/wasm/libfooter-ui.a" web/footer-bridge.x canvas.x footer-ui.x footer.x palettes.x $(PRESET)
-	"$(WASM_CC)" -O2 --no-entry -I "$(WASM_CUI_INCLUDE)" web/footer-host.c "builds/obj/wasm/libfooter-ui.a" \
+	  --build-dir "builds/obj/wasm/footer-ui" --output "builds/obj/wasm/libfooter-ui.a" web/footer-host.x web/footer-bridge.x canvas.x footer-ui.x footer.x palettes.x $(PRESET)
+	"$(WASM_CC)" -O2 --no-entry "builds/obj/wasm/libfooter-ui.a" \
 	  "$(WASM_PACKAGES)/x2cui/wasm/lib/libx2cui.a" "$(WASM_PACKAGES)/x2cui/wasm/lib/libcui.a" "$(WASM_RUNTIME)" \
 	  -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web -sMAX_WEBGL_VERSION=2 \
 	  -sGL_ENABLE_GET_PROC_ADDRESS=1 -sEXPORTED_FUNCTIONS=$(FOOTER_UI_EXPORTS) -sEXPORTED_RUNTIME_METHODS=HEAPU8 \
@@ -143,11 +143,11 @@ NATIVE_SOURCES := native/workers.x navigation.x $(RENDER_SOURCES) canvas.x foote
 
 ifeq ($(GPU),1)
 NATIVE_GPU_FLAGS := -D MSET_GPU --c-include-dir builds --c-include-dir "$(GPU_PACKAGE)/src" --c-include-dir "$(GPU_PACKAGE)/cui"
-NATIVE_GPU_SOURCES := gpu-projector.c native/gpu-present.c
+NATIVE_GPU_SOURCES := gpu-projection.x projector.x native/gpu-display-api.x native/gpu-display.x
 NATIVE_GPU_ARCHIVES := $(GPU_PACKAGE)/builds/libgpu-cui.a $(GPU_PACKAGE)/builds/libgpu.a
 NATIVE_GPU_RESPONSE := $(GPU_PACKAGE)/builds/gpu.native.rsp
 NATIVE_GPU_LINK := $(shell sed 's@{package}@$(GPU_PACKAGE)@g' "$(NATIVE_GPU_RESPONSE)")
-NATIVE_GPU_DEPS := gpu-projector.h native/gpu-present.h builds/gpu-projector-wgsl.h $(NATIVE_GPU_ARCHIVES) $(NATIVE_GPU_RESPONSE)
+NATIVE_GPU_DEPS := gpu-projector.h gpu-projector-layout.h builds/gpu-projector-wgsl.h $(NATIVE_GPU_ARCHIVES) $(NATIVE_GPU_RESPONSE)
 GPU_NOTICES := notices-gpu
 endif
 
@@ -191,7 +191,7 @@ NATIVE_RENDERER := $(if $(filter 1,$(GPU)),$(GPU_PACKAGE),stock)
 ifneq ($(NATIVE_RENDERER),$(shell cat builds/.native-renderer 2>/dev/null))
 builds/mset: force-link
 endif
-builds/mset: builds/generated/app-identity.h native/main.x $(NATIVE_SOURCES) native/host.h native/gpu-present.h $(PLATFORM_OBJ) $(NATIVE_GUI_LIBS) gpu-projector-layout.h $(NATIVE_GPU_SOURCES) $(NATIVE_GPU_DEPS) Makefile
+builds/mset: builds/generated/app-identity.h native/main.x $(NATIVE_SOURCES) native/host.h $(PLATFORM_OBJ) $(NATIVE_GUI_LIBS) $(NATIVE_GPU_SOURCES) $(NATIVE_GPU_DEPS) Makefile
 	mkdir -p "$(@D)"
 	"$(X2C)" build $(NATIVE_FLAGS) $(NATIVE_GPU_FLAGS) --build-dir builds/obj/native/app --output "$@" \
 	  native/main.x $(NATIVE_SOURCES) $(NATIVE_GPU_SOURCES) $(PLATFORM_OBJ) $(NATIVE_GPU_ARCHIVES) $(NATIVE_GPU_LINK) $(HOST_LIBS)
@@ -201,11 +201,23 @@ builds/mset: builds/generated/app-identity.h native/main.x $(NATIVE_SOURCES) nat
 check-native: builds/checks/native-render
 	"$<" builds/checks/native.rgba builds/checks/native-filtered.rgba builds/checks/home.rgba builds/checks/motion.rgba builds/checks/two-wheels.rgba builds/checks/dials.rgba
 
-builds/checks/native-render: tests/native-render.x $(NATIVE_SOURCES) $(PLATFORM_OBJ) $(NATIVE_GUI_LIBS) gpu-projector-layout.h Makefile
+builds/checks/native-render: tests/native-render.x $(NATIVE_SOURCES) $(PLATFORM_OBJ) $(NATIVE_GUI_LIBS) Makefile
 	mkdir -p "$(@D)"
 	"$(X2C)" build $(NATIVE_FLAGS) --build-dir builds/obj/native/check --output "$@" \
 	  tests/native-render.x $(NATIVE_SOURCES) $(PLATFORM_OBJ) $(HOST_LIBS)
 
+
+ifeq ($(GPU),1)
+.PHONY: check-gpu
+check-gpu: builds/checks/gpu-palette
+	"$<"
+
+builds/checks/gpu-palette: tests/gpu-palette.c projector.x $(NATIVE_GPU_DEPS) $(X2C) Makefile
+	mkdir -p "$(@D)"
+	"$(X2C)" build -O2 -Xcc -ffp-contract=off --c-include-dir builds --c-include-dir "$(CURDIR)" \
+	  --build-dir builds/obj/native/gpu-check --output "$@" \
+	  tests/gpu-palette.c projector.x $(NATIVE_GPU_LINK)
+endif
 
 .PHONY: check dist native-dist web-dist
 check: native web-build check-native check-footer-shots

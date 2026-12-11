@@ -34,7 +34,7 @@ static void mandelbrot_row_orbits(float *samples, int width, double real, double
     for (int k = 0; k < LANES; k++) {
       while (!live[k] && next < width) {
         int p = next++;
-        MandelbrotOrbit *orbit = orbits ? orbits + (size_t)(columns ? columns[p] - column_origin : p) * orbit_stride : NULL;
+        MandelbrotOrbit *orbit = orbits ? &orbits[(size_t)(columns ? columns[p] - column_origin : p) * orbit_stride] : NULL;
         if (orbit && orbit.at < 0) {
           samples[p] = orbit.at == -1 ? -1 : (float)orbit.x;
           continue;
@@ -81,7 +81,7 @@ static void mandelbrot_row_orbits(float *samples, int width, double real, double
     for (int k = 0; k < LANES; k++) {
       if (!live[k]) continue;
       int p = pixel[k];
-      MandelbrotOrbit *orbit = keep ? orbits + (size_t)(columns ? columns[p] - column_origin : p) * orbit_stride : NULL;
+      MandelbrotOrbit *orbit = keep ? &orbits[(size_t)(columns ? columns[p] - column_origin : p) * orbit_stride] : NULL;
       double radius_squared = after_x[k] * after_x[k] + after_y[k] * after_y[k];
       if (!(radius_squared <= 4)) {
         // The orbit escaped during this burst. Repeat the burst to find the iteration.
@@ -132,8 +132,8 @@ static void strided_orbits(float *samples, MandelbrotOrbit *states, double first
   for (int row = 0; row < height; row++) {
     size_t start = (size_t)row * width;
     double imaginary = -(first_y + row * (double)step) * scale;
-    mandelbrot_row_orbits(samples + start, width, 0, imaginary, first_x / step, scale * step,
-                          iterations, states ? states + start : NULL, 1, states != NULL, NULL, 0);
+    mandelbrot_row_orbits(&samples[start], width, 0, imaginary, first_x / step, scale * step,
+                          iterations, states ? &states[start] : NULL, 1, states != NULL, NULL, 0);
   }
 }
 
@@ -149,8 +149,8 @@ static void selected_orbits(float *samples, MandelbrotOrbit *states, const unsig
   for (int i = 0; i < count;) {
     int begin = i, row = indices[i] / width, row_start = row * width;
     do { i++; } while (i < count && indices[i] < row_start + width);
-    mandelbrot_row_orbits(samples + begin, i - begin, 0, -(first_y + row) * scale, first_x, scale,
-                          iterations, states ? states + row_start : NULL, 1, states != NULL, indices + begin, row_start);
+    mandelbrot_row_orbits(&samples[begin], i - begin, 0, -(first_y + row) * scale, first_x, scale,
+                          iterations, states ? &states[row_start] : NULL, 1, states != NULL, &indices[begin], row_start);
   }
 }
 

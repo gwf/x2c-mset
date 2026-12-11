@@ -9,7 +9,13 @@ import "x2cui" with App, AppMenu, Ui;
 #include "../canvas.x"
 #include "host.h"
 #include "time.x"
-#include "gpu-present.h"
+#ifdef MSET_GPU
+#include "../gpu-projection.x"
+#include "gpu-display-api.x"
+#else
+typedef struct GpuProjectionPlan GpuProjectionPlan;
+typedef struct GpuDisplay *GpuDisplay;
+#endif
 
 typedef struct Explorer {
   Raster raster;
@@ -25,11 +31,10 @@ typedef struct Explorer {
   double last_click, last_camera_change, last_zoom_change, density;
   Navigation nav;
 #ifdef MSET_GPU
-  IndexedPalette *indexed;
   GpuProjectionPlan *projection;
   Camera zoom_origin;
   unsigned zoom_publication;
-  MsetGpuDisplay *display;
+  GpuDisplay display;
   MapSettings palette;
   unsigned palette_revision, key_epoch;
   bool adjustment_pending;
@@ -46,10 +51,10 @@ int main(int argc, char **argv) {
 #ifdef MSET_GPU
   IndexedPalette indexed = {0};
   GpuProjectionPlan projection = {0};
-  MsetGpuDisplay *display = NULL;
+  GpuDisplay display = NULL;
   if (!hidden && getenv("MSET_GPU")) {
     app = _open(hidden, CUI_RENDERER_EXTERNAL);
-    if (app) display = mset_present_open(app);
+    if (app) display = GpuDisplay.open(app);
     if (!display) {
       fprintf(stderr, "Could not start GPU rendering. Using the existing renderer.\n");
       app = app.close();
@@ -68,7 +73,7 @@ int main(int argc, char **argv) {
 #ifdef MSET_GPU
   viewer.display = display;
   if (display) {
-    viewer.ramp.indexed = viewer.indexed = &indexed;
+    viewer.ramp.indexed = &indexed;
     viewer.projection = &projection;
   }
 #endif
@@ -162,7 +167,7 @@ static bool _draw_frame(Explorer &e) {
   unsigned events = footer_events();
   if (events && !_handle_controls(e, events, max_zoom)) return false;
 #ifdef MSET_GPU
-  if (e.display && mset_present_pending(e.display)) cui_request_redraw(e.ui);
+  if (e.display && e.display.export_pending()) cui_request_redraw(e.ui);
 #endif
   if (e.raster.motion.active || e.raster.fading || e.workers.active || e.raster.step || events)
     cui_request_redraw(e.ui);
@@ -173,18 +178,22 @@ static bool _draw_frame(Explorer &e) {
 static void _present_gpu(Explorer &e, int w, int h, bool changed) {
   Raster *r = &e.raster;
   bool settled = !r.step && !r.motion.active && !r.fading && r.keys;
-  if (settled && changed) update_color_table(*mandelbrot_footer_state(), e.ramp);
-  uint64_t revision = ((uint64_t)r.generation << 32) | e.key_epoch;
-  mset_present_image(e.display, w, h, e.raster.shown(), changed, revision,
-    settled ? r.keys : NULL, e.indexed->adjusted,
-    (FIRST_COLOR + e.ramp.count * SEGMENT_COLORS + 255) / 256, e.palette_revision);
+  if (settled && changed) e.ramp.adjust_index(*mandelbrot_footer_state());
+  RasterFrame image = {
+    .width = w, .height = h, .pixels = e.raster.shown(),
+    .keys = settled ? r.keys : NULL, .palette = e.ramp.indexed.adjusted,
+    .palette_rows = e.ramp.index_rows(),
+    .key_revision = ((uint64_t)r.generation << 32) | e.key_epoch,
+    .palette_revision = e.palette_revision
+  };
+  e.display.stage(image, changed);
 }
 
 static void _present_zoom(Explorer &e, const Camera &camera, double now,
                           bool zoom_changed, bool capture) {
   Raster *r = &e.raster;
   if (!zoom_changed && e.zoom_publication == r.publication) {
-    mset_present_tick(e.display, now);
+    e.display.tick(now);
     return;
   }
   e.zoom_publication = r.publication;
@@ -195,12 +204,15 @@ static void _present_zoom(Explorer &e, const Camera &camera, double now,
   double x, y, ratio;
   origin.texture_transform(1, x, y, ratio);
   position = (MsetGpuPlacement){x, y, ratio, position.exact};
-  mset_present_zoom(e.display, e.projection.layers, layers, position, now, capture, motion_opacity);
+  e.display.zoom((ZoomFrame){
+    .layers = e.projection.layers, .count = layers, .placement = position,
+    .now = now, .capture = capture, .opacity = motion_opacity
+  });
 }
 
 static void _reset_projection(Explorer &e) {
   (*e.projection).invalidate();
-  mset_present_reset(e.display);
+  e.display.reset();
 }
 #endif
 
@@ -233,13 +245,11 @@ static bool _apply_palette(Explorer &e) {
   MapSettings *settings = mandelbrot_footer_state();
 #ifdef MSET_GPU
   if (e.display) {
-    bool same_keys = e.ramp.count && e.palette.seed == settings->seed &&
-      e.palette.rotation == settings->rotation && e.palette.stops == settings->stops &&
-      e.palette.cycles == settings->cycles && e.palette.contrast == settings->contrast;
+    bool same_keys = e.ramp.count && e.palette.same_keys(*settings);
     e.palette = *settings;
     e.palette_revision++;
     if (same_keys) {
-      update_color_table(e.palette, e.ramp);
+      e.ramp.adjust_index(e.palette);
       e.adjustment_pending = !e.raster.step && !e.raster.motion.active &&
                              !e.raster.fading && e.raster.keys && !e.workers.active;
       if (!e.adjustment_pending) {
@@ -357,13 +367,13 @@ static void _share(Explorer &e, unsigned events) {
   if (events & (1u << COPY_EMBED)) mset_copy_view(e.ui, fragment, true);
   if (events & (1u << POST_VIEW)) {
 #ifdef MSET_GPU
-    if (!e.display || !mset_present_export(e.display, e.window, true, fragment))
+    if (!e.display || !e.display.export_image(e.window, true, fragment))
 #endif
       mset_post(e.window, fragment, e.raster.shown(), e.raster.camera.width, e.raster.camera.height);
   }
   if (events & (1u << DOWNLOAD_IMAGE)) {
 #ifdef MSET_GPU
-    if (!e.display || !mset_present_export(e.display, e.window, false, NULL))
+    if (!e.display || !e.display.export_image(e.window, false, NULL))
 #endif
       mset_save_image(e.raster.shown(), e.raster.camera.width, e.raster.camera.height);
   }

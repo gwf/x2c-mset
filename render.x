@@ -1,7 +1,6 @@
 // One camera and progressive raster for both hosts.
 #include "mandelbrot.x"
 #include "palettes.x"
-#include "gpu-projector-layout.h"
 
 #include <float.h>
 #include <stdlib.h>
@@ -45,28 +44,10 @@ Camera centered_camera(int w, int h, double real, double imaginary, double scale
                   h};
 }
 
-static void _adjust_colors(cui_color *pixels, int count, const MapSettings &s) {
-  if (s.saturation == 100 && s.brightness == 100) return;
-  // Round and clamp saturation to 8-bit channels before applying brightness.
-  // Keep luma in thousandths so half-channel values round consistently.
-  int saturation = s.saturation;
-  float brightness = s.brightness / 100.f;
-  for (int i = 0; i < count; i++) {
-    unsigned char *rgb = (unsigned char *)&pixels[i];
-    int luma = 213 * rgb[0] + 715 * rgb[1] + 72 * rgb[2];
-    for (int k = 0; k < 3; k++) {
-      int mixed = luma * (100 - saturation) + 1000 * rgb[k] * saturation;
-      int channel = (mixed + 50000) / 100000;
-      channel = fmin(255, fmax(0, channel));
-      rgb[k] = fminf(255, channel * brightness);
-    }
-  }
-}
-
 static void _color_samples(cui_color *pixels, const float *samples, int count,
                            const MapSettings &s, const ColorRamp &ramp, uint16_t *keys) {
   ramp.colorize(pixels, samples, count, s, keys);
-  _adjust_colors(pixels, count, s);
+  palette_adjust_colors(pixels, count, s);
 }
 
 static void _map_colors(cui_color *pixels, const uint16_t *keys, int count, const ColorRamp &ramp) {
@@ -92,7 +73,7 @@ void RenderJob.run(RenderJob &j) {
   } else if (j.step == PREVIEW_STEP) {
     for (int i = 0; i < j.count; i++) {
       int col = j.indices[i] % TILE_WIDTH, row = j.indices[i] / TILE_WIDTH;
-      mandelbrot_checkpoint_region(j.samples + i, j.orbits + i, NULL, 1, j.left + col,
+      mandelbrot_checkpoint_region(&j.samples[i], &j.orbits[i], NULL, 1, j.left + col,
                                    j.top + row, j.scale, 1, 1, 1, j.limit);
     }
   } else {
@@ -107,7 +88,8 @@ static cui_color _blend(cui_color a, cui_color b, int t, int step) {
                      (u * a.b + t * b.b + step / 2) / step, 255};
 }
 
-// A sampled image stays in its original coordinate system throughout a gesture.
+/* A retained image keeps its original world coordinates. Colors and keys
+   belong to that sample grid. Only a completed, opaque grid has mip levels. */
 typedef struct SampleImage {
   Camera camera;
   int step;
@@ -126,12 +108,35 @@ void SampleImage.close(SampleImage &image) {
   image = (SampleImage){0};
 }
 
-void SampleImage.recolor(SampleImage &image, const MapSettings &s, const ColorRamp &ramp, bool filter_only) {
+// Samples and colors are required. If keys cannot be allocated, use RGBA.
+static bool _allocate_grid(SampleImage &image, size_t count, bool zero_samples, bool keys) {
+  image.samples = zero_samples ? calloc(count, sizeof *image.samples)
+                               : malloc(count * sizeof *image.samples);
+  image.colors = malloc(count * sizeof *image.colors);
+  if (keys) image.keys = calloc(count, sizeof *image.keys);
+  if (image.samples && image.colors) return true;
+  image.close();
+  return false;
+}
+
+static SampleImage _take_image(SampleImage &image) {
+  SampleImage owned = image;
+  image = (SampleImage){0};
+  return owned;
+}
+
+void SampleImage.drop_mips(SampleImage &image) {
   free(image.mips);
   image.mips = NULL;
+}
+
+inline int sample_grid_extent(int pixels, int step) => (pixels + step - 1) / step;
+
+void SampleImage.recolor(SampleImage &image, const MapSettings &s, const ColorRamp &ramp, bool filter_only) {
+  image.drop_mips();
   if (!image.samples) return;
-  int cols = (image.camera.width + image.step - 1) / image.step;
-  int rows = (image.camera.height + image.step - 1) / image.step;
+  int cols = sample_grid_extent(image.camera.width, image.step);
+  int rows = sample_grid_extent(image.camera.height, image.step);
   if (filter_only && image.keys) {
     _map_colors(image.colors, image.keys, cols * rows, ramp);
     return;
@@ -141,7 +146,7 @@ void SampleImage.recolor(SampleImage &image, const MapSettings &s, const ColorRa
   for (int i = 0; i < cols * rows;) {
     int start = i;
     while (i < cols * rows && !isnan(image.samples[i])) i++;
-    if (i > start) _color_samples(image.colors + start, image.samples + start, i - start, s, ramp, image.keys ? image.keys + start : NULL);
+    if (i > start) _color_samples(&image.colors[start], &image.samples[start], i - start, s, ramp, image.keys ? &image.keys[start] : NULL);
     if (i < cols * rows) {
       if (image.keys) image.keys[i] = 0;
       image.colors[i++] = (cui_color){0};
@@ -153,8 +158,8 @@ void SampleImage.recolor(SampleImage &image, const MapSettings &s, const ColorRa
 // colors to estimate that patch, including at the boundary of the grid.
 static void _smooth_backdrop(SampleImage &image) {
   if (!image.colors) return;
-  int cols = (image.camera.width + image.step - 1) / image.step;
-  int rows = (image.camera.height + image.step - 1) / image.step;
+  int cols = sample_grid_extent(image.camera.width, image.step);
+  int rows = sample_grid_extent(image.camera.height, image.step);
   cui_color *lines = malloc((size_t)cols * rows * sizeof *lines);
   if (!lines) return;
   defer free(lines);
@@ -188,16 +193,14 @@ bool SampleImage.cover(SampleImage &image, const Camera &c, const MapSettings &s
   region.height = 2 * c.height;
   int step = 32, cols, rows;
   for (;;) {
-    cols = (region.width + step - 1) / step;
-    rows = (region.height + step - 1) / step;
+    cols = sample_grid_extent(region.width, step);
+    rows = sample_grid_extent(region.height, step);
     if ((size_t)cols * rows <= 2048) break;
     step *= 2;
   }
   SampleImage next = {.camera = region, .step = step};
   int count = cols * rows;
-  next.samples = malloc(count * sizeof *next.samples);
-  next.colors = malloc(count * sizeof *next.colors);
-  if (!next.samples || !next.colors) { next.close(); return false; }
+  if (!_allocate_grid(next, count, false, false)) return false;
   // An unfinished orbit has no color yet. Preserve cheaply resolved samples
   // and bound the number of full-depth samples computed on the input thread.
   enum { DEEP_SAMPLES = 96 };
@@ -207,7 +210,7 @@ bool SampleImage.cover(SampleImage &image, const Camera &c, const MapSettings &s
   int pending = 0;
   for (int y = 0; y < rows; y++) {
     memset(orbits, 0, cols * sizeof *orbits);
-    float *line = next.samples + y * cols;
+    float *line = &next.samples[y * cols];
     mandelbrot_checkpoint_region(line, orbits, NULL, cols, region.left + c.offset_x,
                                  region.top + c.offset_y + y * (double)step, c.scale, step, cols, 1, PREVIEW_LIMIT);
     for (int x = 0; x < cols; x++) {
@@ -217,20 +220,20 @@ bool SampleImage.cover(SampleImage &image, const Camera &c, const MapSettings &s
   if (pending > DEEP_SAMPLES) {
     while ((size_t)cols * rows > DEEP_SAMPLES) {
       step *= 2;
-      cols = (region.width + step - 1) / step;
-      rows = (region.height + step - 1) / step;
+      cols = sample_grid_extent(region.width, step);
+      rows = sample_grid_extent(region.height, step);
     }
     next.step = step;
     mandelbrot_strided_region(next.samples, region.left + c.offset_x, region.top + c.offset_y,
                               c.scale, step, cols, rows, DETAIL_LIMIT);
   } else if (pending) {
     for (int y = 0; y < rows; y++) {
-      float *line = next.samples + y * cols;
+      float *line = &next.samples[y * cols];
       for (int x = 0; x < cols;) {
         int start = x;
         while (x < cols && isnan(line[x])) x++;
         if (x > start)
-          mandelbrot_strided_region(line + start, region.left + c.offset_x + start * (double)step,
+          mandelbrot_strided_region(&line[start], region.left + c.offset_x + start * (double)step,
                                     region.top + c.offset_y + y * (double)step, c.scale, step, x - start, 1, DETAIL_LIMIT);
         else x++;
       }
@@ -246,7 +249,7 @@ bool SampleImage.cover(SampleImage &image, const Camera &c, const MapSettings &s
 static bool _take_row(SampleImage &image, int &cursor, unsigned generation, int kind, RenderJob &job) {
   if (!image.samples) return false;
   Camera c = image.camera;
-  int step = image.step, cols = (c.width + step - 1) / step, rows = (c.height + step - 1) / step;
+  int step = image.step, cols = sample_grid_extent(c.width, step), rows = sample_grid_extent(c.height, step);
   if (cursor >= cols * rows) return false;
   int x = cursor % cols, y = cursor / cols;
   int n = cols - x < BATCH ? cols - x : BATCH;
@@ -260,6 +263,7 @@ static bool _take_row(SampleImage &image, int &cursor, unsigned generation, int 
 typedef struct Bounds { int x, y, right, bottom; } Bounds;
 typedef struct Tile { int x, y, contrast; } Tile;
 enum { MAX_PREVIEWS = 16, MAX_LAYERS = 8 + MAX_PREVIEWS };
+typedef SampleImage *SampleSources[MAX_LAYERS];
 // Keep the prior camera's unblended display projected onto the current grid.
 // It affects presentation only. Refinement and cache selection use r.pixels.
 typedef struct MotionFade {
@@ -337,14 +341,16 @@ static size_t _mip_count(int w, int h) {
   return count;
 }
 
-static bool _build_mips(SampleImage &image, int w, int h) {
+bool SampleImage.build_mips(SampleImage &image, int w, int h) {
   if (image.mips) return true;
-  cui_color *out = malloc(_mip_count(w, h) * sizeof *out);
-  if (!out) return false;
-  image.mips = out;
+  cui_color *storage = malloc(_mip_count(w, h) * sizeof *storage);
+  if (!storage) return false;
+  image.mips = storage;
   const cui_color *input = image.colors;
+  size_t offset = 0;
   while (w > 1 || h > 1) {
     int nw = (w + 1) / 2, nh = (h + 1) / 2;
+    cui_color *out = &storage[offset];
     for (int y = 0; y < nh; y++) for (int x = 0; x < nw; x++) {
       int i = 2 * y * w + 2 * x, dx = 2 * x + 1 < w, dy = 2 * y + 1 < h ? w : 0;
       cui_color a = input[i], b = input[i + dx], c = input[i + dy], d = input[i + dy + dx];
@@ -352,7 +358,7 @@ static bool _build_mips(SampleImage &image, int w, int h) {
                                      (a.b+b.b+c.b+d.b+2)/4, 255};
     }
     input = out;
-    out += (size_t)nw * nh;
+    offset += (size_t)nw * nh;
     w = nw; h = nh;
   }
   return true;
@@ -504,23 +510,23 @@ Sampling projection_sampling(double ratio, int step, int cols, int rows, bool sp
   return (Sampling){level, phases, width, t*t*(3-2*t)};
 }
 
-// Two rows of RGBA coefficients for the two separable texture passes.
-// Column 256 includes the last fraction before the next source pixel.
-float *Sampling.coefficients(const Sampling &sampling) {
-  static float weights[2][257][4];
-  double width = sampling.width, smoothing = sampling.smoothing;
-  bool six = sampling.phases == SIX_TAP_PHASES;
-  ReductionKernel table[129];
-  if (sampling.phases == AREA_FILTER) return &weights[0][0][0]; // The area shader integrates directly.
-  if (six) _reduction_phases(table, width, smoothing);
+/* Two RGBA rows hold coefficients for each phase. The last column holds
+   the fraction at the next source pixel. This layout matches the shader. */
+typedef struct PhaseTable { float weights[2][257][4]; } PhaseTable;
+
+void Sampling.fill_phases(const Sampling &s, PhaseTable &table) {
+  if (s.phases == AREA_FILTER) return;
+  double width = s.width, smoothing = s.smoothing;
+  bool six = s.phases == SIX_TAP_PHASES;
+  ReductionKernel reduction[129];
+  if (six) _reduction_phases(reduction, width, smoothing);
   for (int p = 0; p <= 256; p++) {
     Taps t = _taps(2 + p / 256., width, 8, smoothing);
     for (int k = 0; k < 6; k++) {
       int w = (t.a == k ? t.wa : 0) + (t.b == k ? 256 - t.wa - t.wc : 0) + (t.c == k ? t.wc : 0);
-      weights[k / 4][p][k % 4] = six ? table[(p+1) / 2].weight[k] / 64.f : w / 256.f;
+      table.weights[k / 4][p][k % 4] = six ? reduction[(p + 1) / 2].weight[k] / 64.f : w / 256.f;
     }
   }
-  return &weights[0][0][0];
 }
 
 typedef struct ReductionColumn {
@@ -535,15 +541,15 @@ static unsigned char _reduce_byte(int16_t sum) {
 
 static void _reduce_line(cui_color *output, const cui_color *padded, const ReductionColumn *columns, int w) {
   for (int x = 0; x < w; x++) {
-    const unsigned char *p = (const unsigned char *)(padded + columns[x].first);
-    const ReductionColumn *column = columns + x;
+    const unsigned char *p = (const unsigned char *)&padded[columns[x].first];
+    const ReductionColumn *column = &columns[x];
     // Each eight-byte load contains RGBA for two adjacent taps.
     int16_t partial[8];
     for (int lane = 0; lane < 8; lane++)
       partial[lane] = p[lane] * column.weights[0][lane] +
                       p[8 + lane] * column.weights[1][lane] +
                       p[16 + lane] * column.weights[2][lane];
-    unsigned char *dest = (unsigned char *)(output + x);
+    unsigned char *dest = (unsigned char *)&output[x];
     for (int c = 0; c < 4; c++) dest[c] = _reduce_byte(partial[c] + partial[c + 4]);
   }
 }
@@ -581,23 +587,23 @@ static bool _reduce_rows(cui_color *pixels, unsigned char *spacing, int pitch, i
       if (row < 0) row = 0;
       if (row >= rows) row = rows - 1;
       int slot = row % 6;
-      line[k] = (const unsigned char *)(buffer + slot * w);
+      line[k] = (const unsigned char *)&buffer[slot * w];
       if (saved[slot] == row) continue;
       saved[slot] = row;
-      const cui_color *src = source + (size_t)row * cols;
-      memcpy(padded + 2, src, (size_t)cols * sizeof *src);
+      const cui_color *src = &source[(size_t)row * cols];
+      memcpy(&padded[2], src, (size_t)cols * sizeof *src);
       padded[0] = padded[1] = padded[2];
       padded[cols + 2] = padded[cols + 3] = padded[cols + 4] = padded[cols + 1];
-      _reduce_line(buffer + slot * w, padded, columns, w);
+      _reduce_line(&buffer[slot * w], padded, columns, w);
     }
     ReductionKernel t = table[(int)((at - top) * 128 + .5)];
     size_t start = (size_t)y * pitch;
-    cui_color *out = fresh ? pixels + start : buffer + 6 * w;
+    cui_color *out = fresh ? &pixels[start] : &buffer[6 * w];
     unsigned char *restrict dst = (unsigned char *)out;
     for (int j = 0; j < 4 * w; j++)
       dst[j] = _reduce_byte(line[0][j]*t.weight[0] + line[1][j]*t.weight[1] + line[2][j]*t.weight[2] +
                             line[3][j]*t.weight[3] + line[4][j]*t.weight[4] + line[5][j]*t.weight[5]);
-    if (fresh) memset(spacing + start, quality, w);
+    if (fresh) memset(&spacing[start], quality, w);
     else for (int x = 0; x < w; x++) if (sizes[spacing[start + x]] >= sizes[quality]) {
       pixels[start + x] = out[x];
       spacing[start + x] = quality;
@@ -624,8 +630,8 @@ static bool _resample_rows(cui_color *pixels, unsigned char *spacing, int pitch,
   double size = sizes ? sizes[quality] : 0;
   for (int y = 0; y < h; y++) {
     size_t start = (size_t)y * pitch;
-    unsigned char *quality_row = spacing && !fresh ? spacing + start : NULL;
-    if (fresh) memset(spacing + start, quality, w);
+    unsigned char *quality_row = spacing && !fresh ? &spacing[start] : NULL;
+    if (fresh) memset(&spacing[start], quality, w);
     int left = 0;
     if (quality_row) while (left < w && sizes[quality_row[left]] < size) left++;
     if (left == w) continue;
@@ -634,14 +640,16 @@ static bool _resample_rows(cui_color *pixels, unsigned char *spacing, int pitch,
       int slot = row % 3;
       if (saved[slot] == row) continue;
       saved[slot] = row;
-      const cui_color *src = source + (size_t)row * cols;
-      cui_color *line = lines + slot * w;
+      const cui_color *src = &source[(size_t)row * cols];
+      cui_color *line = &lines[slot * w];
       for (int x = 0; x < w; x++) {
         Taps u = horizontal[x];
         line[x] = _weighted(src[u.a], src[u.b], src[u.c], u.wa, u.wc);
       }
     }
-    const cui_color *a = lines + t.a % 3 * w, *b = lines + t.b % 3 * w, *c = lines + t.c % 3 * w;
+    const cui_color *a = &lines[t.a % 3 * w];
+    const cui_color *b = &lines[t.b % 3 * w];
+    const cui_color *c = &lines[t.c % 3 * w];
     // Blend continuous spans of opaque samples without branching on each
     // output pixel. Sparse previews must preserve the pixels below their holes.
     for (int x = left; x < w;) {
@@ -660,8 +668,8 @@ static bool _resample_rows(cui_color *pixels, unsigned char *spacing, int pitch,
           }
         }
       } else {
-        if (quality_row) memset(quality_row + x, quality, end - x);
-        _blend_span(pixels + start + x, a + x, b + x, c + x, end - x, t.wa, t.wc);
+        if (quality_row) memset(&quality_row[x], quality, end - x);
+        _blend_span(&pixels[start + x], &a[x], &b[x], &c[x], end - x, t.wa, t.wc);
         x = end;
       }
     }
@@ -768,7 +776,7 @@ static Bounds _project_rect(const Camera &c, cui_color *pixels, SampleImage &ima
   Bounds painted = placement.bounds.intersect(clip);
   if (!image.colors || painted.empty()) return (Bounds){0};
   int left = painted.x, right = painted.right, top = painted.y, bottom = painted.bottom;
-  int step = image.step, cols = (image.camera.width + step - 1) / step, rows = (image.camera.height + step - 1) / step;
+  int step = image.step, cols = sample_grid_extent(image.camera.width, step), rows = sample_grid_extent(image.camera.height, step);
   double ratio = placement.ratio, x0 = placement.x0, y0 = placement.y0;
   double size = placement.spacing;
   int spacing = target ? _size_tag(target, size) : 0;
@@ -776,16 +784,16 @@ static Bounds _project_rect(const Camera &c, cui_color *pixels, SampleImage &ima
   const cui_color *colors = image.colors;
   bool temporal = target && target.motion.overlap.right > target.motion.overlap.x;
   Sampling sampling = projection_sampling(ratio, step, cols, rows, image.sparse, target != NULL, temporal);
-  if (sampling.level && !_build_mips(image, cols, rows))
+  if (sampling.level && !image.build_mips(cols, rows))
     sampling = projection_sampling(ratio, step, cols, rows, image.sparse, false, temporal);
   if (sampling.level) {
     // Coordinates refer to sample centers. A reduced cell is centered halfway
     // between the first and last original samples it contains.
-    const cui_color *level = image.mips;
+    size_t offset = 0;
     for (int i = 0; i < sampling.level; i++) {
-      colors = level;
+      colors = &image.mips[offset];
       cols = (cols + 1) / 2; rows = (rows + 1) / 2;
-      level += (size_t)cols * rows;
+      offset += (size_t)cols * rows;
       ratio *= .5; x0 = (x0 - .5) * .5; y0 = (y0 - .5) * .5;
     }
   }
@@ -793,12 +801,12 @@ static Bounds _project_rect(const Camera &c, cui_color *pixels, SampleImage &ima
   if (placement.aligned && step == 1) {
     for (int y = top; y < bottom; y++, at += c.width) {
       size_t from = (size_t)(int)(y0 + y) * cols + (int)(x0 + left), n = right - left;
-      memcpy(pixels + at, colors + from, n * sizeof *pixels);
+      memcpy(&pixels[at], &colors[from], n * sizeof *pixels);
       if (target) {
-        if (target.keys && image.keys) memcpy(target.keys + at, image.keys + from, n * sizeof *target.keys);
+        if (target.keys && image.keys) memcpy(&target.keys[at], &image.keys[from], n * sizeof *target.keys);
         else if (target.keys) { free(target.keys); target.keys = NULL; }
-        memcpy(target.samples + at, image.samples + from, n * sizeof *target.samples);
-        memset(target.spacing + at, 0, n); memset(target.exact + at, 1, n);
+        memcpy(&target.samples[at], &image.samples[from], n * sizeof *target.samples);
+        memset(&target.spacing[at], 0, n); memset(&target.exact[at], 1, n);
       }
     }
     return painted;
@@ -806,9 +814,9 @@ static Bounds _project_rect(const Camera &c, cui_color *pixels, SampleImage &ima
   double width = sampling.width, smoothing = sampling.smoothing;
   if (sampling.phases != AREA_FILTER) {
     if (target && sampling.phases == SIX_TAP_PHASES &&
-        _reduce_rows(pixels+at, target.spacing+at, c.width, spacing, target.sample_sizes, fresh, colors,
+        _reduce_rows(&pixels[at], &target.spacing[at], c.width, spacing, target.sample_sizes, fresh, colors,
                      cols, rows, right-left, bottom-top, x0+left*ratio, y0+top*ratio, width, smoothing)) return painted;
-    if (!_resample_rows(pixels + at, target ? target.spacing + at : NULL, c.width, spacing, target ? target.sample_sizes : NULL, image.sparse, fresh, colors,
+    if (!_resample_rows(&pixels[at], target ? &target.spacing[at] : NULL, c.width, spacing, target ? target.sample_sizes : NULL, image.sparse, fresh, colors,
                    cols, rows, right-left, bottom-top, (x0 + left*ratio)/step, (y0 + top*ratio)/step, width, smoothing)) return (Bounds){0};
     return painted;
   }
@@ -881,9 +889,8 @@ void Raster.retain_preview(Raster &r, SampleImage &image, const Bounds &?clip) {
     if (_contains(image, r.previews[i])) r.previews[i].close();
     else r.previews[keep++] = r.previews[i];
   }
-  memmove(r.previews + 1, r.previews, keep * sizeof image);
-  r.previews[0] = image;
-  image = (SampleImage){0};
+  memmove(&r.previews[1], r.previews, keep * sizeof image);
+  r.previews[0] = _take_image(image);
   r.preview_count = keep + 1;
   // Bound retained previews independently of the three exact views. Keep a
   // single large grid at native resolution. Evict offscreen grids before visible ones.
@@ -903,19 +910,20 @@ void Raster.retain_preview(Raster &r, SampleImage &image, const Bounds &?clip) {
     bytes -= _preview_bytes(r.previews[worst]);
     r.previews[worst].close();
     r.preview_count--;
-    memmove(r.previews + worst, r.previews + worst + 1, (r.preview_count - worst) * sizeof image);
+    memmove(&r.previews[worst], &r.previews[worst + 1],
+      (r.preview_count - worst) * sizeof image);
   }
 }
 
 static size_t _preview_bytes(const SampleImage &image) {
   int step = image.step;
-  return (size_t)((image.camera.width + step - 1) / step) * ((image.camera.height + step - 1) / step) *
+  return (size_t)(sample_grid_extent(image.camera.width, step)) * (sample_grid_extent(image.camera.height, step)) *
          (sizeof(float) + sizeof(cui_color) + (image.keys ? sizeof(uint16_t) : 0));
 }
 
 // A dense grid supplies the entire overlap. Visit lower-resolution sources
 // only in the four exposed rectangles. Sparse samples need an underlay.
-static void _paint_layers(Raster &r, SampleImage **layers, const LayerPlan &plan, int count,
+static void _paint_layers(Raster &r, const SampleSources &layers, const LayerPlan &plan, int count,
                           Bounds clip, bool fresh, bool use_hidden) {
   if (clip.empty()) return;
   while (count) {
@@ -943,7 +951,7 @@ static void _paint_layers(Raster &r, SampleImage **layers, const LayerPlan &plan
   }
 }
 
-int Raster.source_layers(Raster &r, SampleImage **layers, SampleImage &?origin) {
+int Raster.source_layers(Raster &r, SampleSources &layers, SampleImage &?origin) {
   SampleImage *base[] = {&r.backdrop, &r.surroundings, &r.margin, &r.detail_margin,
                          &r.history[2], &r.history[1], &r.history[0]};
   int count = 0;
@@ -958,89 +966,9 @@ unsigned next_texture_id(void) {
   return ++texture_id;
 }
 
-typedef struct GpuProjectionPlan {
-  SampleImage origin;
-  MsetGpuLayer layers[MAX_LAYERS];
-  float coefficients[MAX_LAYERS][MSET_GPU_PHASE_FLOATS];
-} GpuProjectionPlan;
-
-void GpuProjectionPlan.invalidate(GpuProjectionPlan &p) {
-  free(p.origin.mips);
-  p.origin = (SampleImage){0};
-}
-
-static bool _gpu_layer(SampleImage &image, const Placement &place, MsetGpuLayer &layer,
-                       float *coefficients) {
-  int w = (image.camera.width + image.step - 1) / image.step;
-  int h = (image.camera.height + image.step - 1) / image.step;
-  Sampling sampling = projection_sampling(place.ratio, image.step, w, h, image.sparse, true, true);
-  if (sampling.width > 8) return false;
-  const cui_color *pixels = image.colors;
-  if (sampling.level) {
-    if (!_build_mips(image, w, h)) return false;
-    const cui_color *next = image.mips;
-    for (int level = 0; level < sampling.level; level++) {
-      w = (w + 1) / 2;
-      h = (h + 1) / 2;
-      pixels = next;
-      next += (size_t)w * h;
-    }
-  }
-  if (!image.texture_id) image.texture_id = next_texture_id();
-  double x, y, scale;
-  place.texture_transform(image.step, x, y, scale);
-  if (sampling.phases)
-    memcpy(coefficients, sampling.coefficients(), MSET_GPU_PHASE_FLOATS * sizeof(float));
-  layer = (MsetGpuLayer){
-    .rgba = pixels, .coefficients = coefficients, .identity = image.texture_id,
-    .width = w, .height = h, .level = sampling.level,
-    .left = place.bounds.x, .top = place.bounds.y,
-    .right = place.bounds.right, .bottom = place.bounds.bottom,
-    .x = x, .y = y, .scale = scale * (1u << sampling.level),
-    .phases = sampling.phases, .sparse = image.sparse
-  };
-  return true;
-}
-
-int GpuProjectionPlan.prepare(GpuProjectionPlan &p, Raster &r, const Camera &view,
-                              MsetGpuPlacement &position) {
-  if (!r.pixels) return 0;
-  if (!r.step && !r.texture_id) r.texture_id = next_texture_id();
-  if (p.origin.texture_id != r.texture_id || p.origin.colors != r.pixels) {
-    p.invalidate();
-    p.origin = (SampleImage){r.camera, 1, r.samples, r.pixels, .texture_id = r.texture_id};
-  }
-  Placement origin = view.place(r.camera, 1, false);
-  if (!origin.ratio) return 0;
-  double x, y, scale;
-  origin.texture_transform(1, x, y, scale);
-  position = (MsetGpuPlacement){x, y, scale, false};
-
-  SampleImage *images[MAX_LAYERS];
-  int count = r.source_layers(images, p.origin);
-  LayerPlan plan = {0};
-  for (int i = 0; i < count; i++)
-    plan.add(i, view.place(images[i]->camera, images[i]->step, images[i]->sparse));
-  plan.select((Bounds){0, 0, view.width, view.height});
-  if (!plan.covered) return 0;
-
-  int visible = 0;
-  for (int i = 0; i < plan.count; i++) {
-    int slot = plan.order[i];
-    if (plan.hidden[slot]) continue;
-    MsetGpuLayer *layer = p.layers + visible;
-    if (!_gpu_layer(*images[slot], plan.slots[slot], *layer, p.coefficients[visible])) return 0;
-    if (!visible && !layer->sparse && images[slot]->step == 1 &&
-        layer->scale == 1 && !layer->level && !layer->x && !layer->y)
-      position.exact = true;
-    visible++;
-  }
-  return visible;
-}
-
 static void _paint_sources(Raster &r, Bounds clip, bool fresh) {
   if (clip.empty()) return;
-  SampleImage *layers[MAX_LAYERS];
+  SampleSources layers;
   int count = r.source_layers(layers, NULL);
   LayerPlan plan = {0};
   for (int i = 0; i < count; i++) {
@@ -1049,13 +977,6 @@ static void _paint_sources(Raster &r, Bounds clip, bool fresh) {
   }
   plan.select((Bounds){0, 0, r.camera.width, r.camera.height});
   _paint_layers(r, layers, plan, plan.count, clip, fresh, false);
-}
-
-void update_color_table(const MapSettings &s, const ColorRamp &ramp) {
-  int n = FIRST_COLOR + ramp.count * SEGMENT_COLORS;
-  ramp.indexed.base[1] = CUI_RGB(0);
-  memcpy(ramp.indexed.adjusted, ramp.indexed.base, n * sizeof(cui_color));
-  _adjust_colors(ramp.indexed.adjusted, n, s);
 }
 
 static void _recolor(Raster &r, const MapSettings &s, const ColorRamp &ramp, bool filter_only) {
@@ -1081,7 +1002,7 @@ static void _recolor(Raster &r, const MapSettings &s, const ColorRamp &ramp, boo
     for (int i = 0; i < count; i++) {
       if (r.spacing[i]) r.spacing[i] = 255;
       else if (filter_only && r.keys) r.pixels[i] = ramp.indexed.adjusted[r.keys[i]];
-      else _color_samples(r.pixels + i, r.samples + i, 1, s, ramp, r.keys ? r.keys + i : NULL);
+      else _color_samples(&r.pixels[i], &r.samples[i], 1, s, ramp, r.keys ? &r.keys[i] : NULL);
     }
     _paint_sources(r, (Bounds){0, 0, r.camera.width, r.camera.height}, false);
   }
@@ -1173,12 +1094,12 @@ bool Raster.set_view(Raster &r, Camera view, const MapSettings &s, const ColorRa
     memset(next.exact, 0, count);
   }
   if (hit) {
-    next.texture_id = hit.texture_id;
-    next.keys = hit.keys;
-    next.samples = hit.samples;
-    next.pixels = hit.colors;
-    free(hit.mips);
-    *hit = (SampleImage){0};
+    SampleImage cached = _take_image(*hit);
+    next.texture_id = cached.texture_id;
+    next.keys = cached.keys;
+    next.samples = cached.samples;
+    next.pixels = cached.colors;
+    cached.drop_mips();
     memset(next.exact, 1, count);
     next.step = 0;
     memcpy(next.display, next.pixels, count * sizeof *next.display);
@@ -1197,28 +1118,27 @@ bool Raster.set_view(Raster &r, Camera view, const MapSettings &s, const ColorRa
     for (int y = kept.y; kept.right > kept.x && y < kept.bottom; y++) {
       size_t to = (size_t)y * w + kept.x, from = (size_t)(y + dy) * old.width + (size_t)(kept.x + dx);
       size_t n = kept.right - kept.x;
-      if (next.keys && r.keys) memcpy(next.keys + to, r.keys + from, n * sizeof *r.keys);
+      if (next.keys && r.keys) memcpy(&next.keys[to], &r.keys[from], n * sizeof *r.keys);
       else if (!r.keys && next.keys) { free(next.keys); next.keys = NULL; }
-      memcpy(next.samples + to, r.samples + from, n * sizeof *r.samples);
-      memcpy(next.pixels + to, r.pixels + from, n * sizeof *r.pixels);
-      memcpy(next.exact + to, r.exact + from, n);
-      memcpy(next.spacing + to, r.spacing + from, n);
+      memcpy(&next.samples[to], &r.samples[from], n * sizeof *r.samples);
+      memcpy(&next.pixels[to], &r.pixels[from], n * sizeof *r.pixels);
+      memcpy(&next.exact[to], &r.exact[from], n);
+      memcpy(&next.spacing[to], &r.spacing[from], n);
     }
   }
   next.visible = r.visible && next.step;
   next.last_frame = r.last_frame;
   next.dirty = true;
   next.projected = !next.step || !aligned || !r.fading;
-  next.surroundings = r.surroundings; r.surroundings = (SampleImage){0};
-  next.pending_surroundings = r.pending_surroundings; r.pending_surroundings = (SampleImage){0};
+  next.surroundings = _take_image(r.surroundings);
+  next.pending_surroundings = _take_image(r.pending_surroundings);
   next.surround_cursor = r.surround_cursor;
   next.surround_received = r.surround_received;
   next.surround_generation = r.surround_generation;
   next.motion_surroundings = r.motion_surroundings;
-  next.detail_margin = r.detail_margin; r.detail_margin = (SampleImage){0};
-  next.margin = r.margin; r.margin = (SampleImage){0};
-  next.backdrop = r.backdrop;
-  r.backdrop = (SampleImage){0};
+  next.detail_margin = _take_image(r.detail_margin);
+  next.margin = _take_image(r.margin);
+  next.backdrop = _take_image(r.backdrop);
   memcpy(next.previews, r.previews, r.preview_count * sizeof *r.previews);
   next.preview_count = r.preview_count;
   r.preview_count = 0;
@@ -1237,7 +1157,7 @@ bool Raster.set_view(Raster &r, Camera view, const MapSettings &s, const ColorRa
     if (kept.right > kept.x && kept.bottom > kept.y) {
       work = (Bounds){w, h, 0, 0};
       for (int y = 0; y < h; y++) {
-        unsigned char *row = next.spacing + (size_t)y * w;
+        unsigned char *row = &next.spacing[(size_t)y * w];
         int left = 0, right = w;
         while (left < w && !row[left]) left++;
         if (left == w) continue;
@@ -1257,8 +1177,8 @@ bool Raster.set_view(Raster &r, Camera view, const MapSettings &s, const ColorRa
     memcpy(next.display, next.pixels, count * sizeof *next.display);
     if (r.fading && kept.right > kept.x) {
       for (int y = kept.y; y < kept.bottom; y++)
-        memcpy(next.display + (size_t)y * w + kept.x,
-               r.display + (size_t)(y + dy) * old.width + (size_t)(kept.x + dx),
+        memcpy(&next.display[(size_t)y * w + kept.x],
+               &r.display[(size_t)(y + dy) * old.width + (size_t)(kept.x + dx)],
                (size_t)(kept.right - kept.x) * sizeof *next.display);
     }
   }
@@ -1274,10 +1194,10 @@ static int _compare_tiles(const void *first, const void *second) {
 
 static void _rank_tiles(Raster &r) {
   for (int i = 0; i < r.tile_count; i++) {
-    Tile *t = r.tiles + i;
+    Tile *t = &r.tiles[i];
     for (int y = t.y; y < t.y + TILE_HEIGHT && y < r.camera.height; y += 2)
       for (int x = t.x + 2; x < t.x + TILE_WIDTH && x < r.camera.width; x += 2) {
-        cui_color *p = r.pixels + (size_t)y * r.camera.width + x;
+        cui_color *p = &r.pixels[(size_t)y * r.camera.width + x];
         int delta = abs(p.r - p[-2].r) + abs(p.g - p[-2].g) + abs(p.b - p[-2].b);
         if (delta > t.contrast) t.contrast = delta;
       }
@@ -1305,12 +1225,10 @@ static void _publish_level(Raster &r) {
   region.left += x0; region.top += y0;
   region.width = (int)fmin(w, r.work.right + 2 * step) - x0;
   region.height = (int)fmin(h, r.work.bottom + 2 * step) - y0;
-  int cols = (region.width + step - 1) / step, rows = (region.height + step - 1) / step;
+  int cols = sample_grid_extent(region.width, step), rows = sample_grid_extent(region.height, step);
   size_t count = (size_t)cols * rows;
   SampleImage level = {.camera = region, .step = step};
-  level.samples = malloc(count * sizeof *level.samples);
-  level.colors = malloc(count * sizeof *level.colors);
-  if (!level.samples || !level.colors) { level.close(); return; }
+  if (!_allocate_grid(level, count, false, false)) return;
   bool has_sample = false;
   for (int y = 0; y < rows; y++) for (int x = 0; x < cols; x++) {
     int sx = x0 + x * step, sy = y0 + y * step;
@@ -1373,9 +1291,9 @@ static void _motion_row(cui_color *line, const cui_color *source, const uint16_t
                         const MotionRun *runs, int count) {
   for (int n = 0; n < count; n++) {
     MotionRun run = runs[n];
-    unsigned char *restrict out = (unsigned char *)(line + run.x);
-    const unsigned char *p = (const unsigned char *)(source + run.from);
-    const uint16_t *w = weights + 4 * run.x;
+    unsigned char *restrict out = (unsigned char *)&line[run.x];
+    const unsigned char *p = (const unsigned char *)&source[run.from];
+    const uint16_t *w = &weights[4 * run.x];
     for (int i = 0; i < 4 * (run.end - run.x); i++) {
       uint16_t sum = p[i] * (256 - w[i]) + p[i + 4] * w[i] + 128;
       out[i] = sum >> 8;
@@ -1403,7 +1321,8 @@ static void _align_motion(MotionFade &m, const Camera &src, const cui_color *sou
   m.overlap = (Bounds){left, top, right, bottom};
   if (_aligned(src, view) && x0 == trunc(x0) && y0 == trunc(y0)) {
     for (int y = top; y < bottom; y++)
-      memcpy(m.prior + (size_t)y*w + left, source_pixels + (size_t)(y+(int)y0)*w + (left+(int)x0),
+      memcpy(&m.prior[(size_t)y * w + left],
+        &source_pixels[(size_t)(y + (int)y0) * w + (left + (int)x0)],
              (right - left) * sizeof *m.prior);
     return;
   }
@@ -1428,12 +1347,12 @@ static void _align_motion(MotionFade &m, const Camera &src, const cui_color *sou
     for (int row = v.index; row <= v.index + 1; row++) {
       if (saved[row % 2] == row) continue;
       saved[row % 2] = row;
-      const cui_color *source = source_pixels + (size_t)row * src.width;
-      cui_color *line = lines + row % 2 * w;
+      const cui_color *source = &source_pixels[(size_t)row * src.width];
+      cui_color *line = &lines[row % 2 * w];
       _motion_row(line, source, weights, runs, count);
     }
-    const cui_color *a = lines + v.index % 2 * w + left;
-    const cui_color *b = lines + (1 - v.index % 2) * w + left;
+    const cui_color *a = &lines[v.index % 2 * w + left];
+    const cui_color *b = &lines[(1 - v.index % 2) * w + left];
     _blend_span(m.prior + (size_t)y * w + left, b, a, a, right - left, v.weight, 0);
   }
 }
@@ -1468,7 +1387,8 @@ bool Raster.present(Raster &r, double now, double duration) {
       memcpy(r.motion.output, r.display, (size_t)w * r.camera.height * sizeof *r.motion.output);
     for (int y = area.y; y < area.bottom; y++) {
       size_t i = (size_t)y * w + area.x;
-      _blend_span(r.motion.output + i, r.motion.prior + i, r.display + i, r.display + i, area.right - area.x, opacity, 0);
+      _blend_span(&r.motion.output[i], &r.motion.prior[i], &r.display[i],
+        &r.display[i], area.right - area.x, opacity, 0);
     }
   } else if (r.motion.prior || r.motion.output) {
     r.motion.close();
@@ -1486,8 +1406,8 @@ static void _advance(Raster &r) {
     for (int y = r.work.y; y < r.work.bottom; y++) {
       size_t at = (size_t)y * r.camera.width + r.work.x;
       int width = r.work.right - r.work.x;
-      _color_samples(r.pixels + at, r.samples + at, width, r.settings, r.ramp, r.keys ? r.keys + at : NULL);
-      memset(r.spacing + at, 0, width);
+      _color_samples(&r.pixels[at], &r.samples[at], width, r.settings, r.ramp, r.keys ? &r.keys[at] : NULL);
+      memset(&r.spacing[at], 0, width);
     }
   }
   r.dirty = true;
@@ -1522,23 +1442,20 @@ static bool _take_margin(Raster &r, RenderJob &job) {
     c.width += 2 * left; c.height += 2 * top;
     int step = detail ? 1 : 4;
     size_t limit = detail ? 4 * 1024 * 1024 : 512 * 1024;
-    while ((size_t)((c.width + step - 1) / step) * ((c.height + step - 1) / step) > limit) step *= 2;
-    size_t count = (size_t)((c.width + step - 1) / step) * ((c.height + step - 1) / step);
+    while ((size_t)(sample_grid_extent(c.width, step)) * (sample_grid_extent(c.height, step)) > limit) step *= 2;
+    size_t count = (size_t)(sample_grid_extent(c.width, step)) * (sample_grid_extent(c.height, step));
     r.pending_margin.camera = c;
     r.pending_margin.step = step;
-    r.pending_margin.samples = calloc(count, sizeof *r.pending_margin.samples);
-    r.pending_margin.colors = malloc(count * sizeof *r.pending_margin.colors);
-    if (r.ramp.indexed) r.pending_margin.keys = calloc(count, sizeof *r.pending_margin.keys);
-    if (!r.pending_margin.samples || !r.pending_margin.colors) { r.pending_margin.close(); return false; }
+    if (!_allocate_grid(r.pending_margin, count, true, r.ramp.indexed != NULL)) return false;
     r.margin_cursor = r.margin_received = 0;
   }
   Camera c = r.pending_margin.camera;
-  int step = r.pending_margin.step, cols = (c.width + step - 1) / step;
+  int step = r.pending_margin.step, cols = sample_grid_extent(c.width, step);
   int left = (c.width - r.camera.width) / 2, top = (c.height - r.camera.height) / 2;
   while (_take_row(r.pending_margin, r.margin_cursor, r.generation, MARGIN_JOB, job)) {
     int x = job.x % cols * step, y = job.x / cols * step - top;
     // Keep the final packet on a worker even for a very short, wide image.
-    if (y < 0 || y >= r.camera.height || r.margin_cursor == cols * ((c.height + step - 1) / step)) return true;
+    if (y < 0 || y >= r.camera.height || r.margin_cursor == cols * (sample_grid_extent(c.height, step))) return true;
     if (x < left || x >= left + r.camera.width) {
       if (x < left) {
         int n = (int)fmin(job.count, (left - x + step - 1) / step);
@@ -1560,7 +1477,7 @@ static bool _take_margin(Raster &r, RenderJob &job) {
 }
 
 static int _surround_step(const Camera &c, int step, size_t limit) {
-  while ((size_t)((c.width + step - 1) / step) * ((c.height + step - 1) / step) > limit) step *= 2;
+  while ((size_t)(sample_grid_extent(c.width, step)) * (sample_grid_extent(c.height, step)) > limit) step *= 2;
   return step;
 }
 
@@ -1583,10 +1500,8 @@ bool Raster.take_surroundings(Raster &r, RenderJob &job, Camera c, bool moving_o
     // At cold start, publish a small grid before spending the larger budget.
     int step = !moving_out && r.surroundings.colors ? _surround_step(c, PREVIEW_STEP / 2, 262144)
                                      : _surround_step(c, PREVIEW_STEP * 2, 16384);
-    size_t count = (size_t)((c.width + step - 1) / step) * ((c.height + step - 1) / step);
-    r.pending_surroundings.samples = malloc(count * sizeof *r.pending_surroundings.samples);
-    r.pending_surroundings.colors = malloc(count * sizeof *r.pending_surroundings.colors);
-    if (!r.pending_surroundings.samples || !r.pending_surroundings.colors) { r.pending_surroundings.close(); return false; }
+    size_t count = (size_t)(sample_grid_extent(c.width, step)) * (sample_grid_extent(c.height, step));
+    if (!_allocate_grid(r.pending_surroundings, count, false, false)) return false;
     r.pending_surroundings.camera = c;
     r.pending_surroundings.step = step;
     r.surround_cursor = r.surround_received = 0;
@@ -1636,17 +1551,16 @@ bool Raster.next(Raster &r, RenderJob &j) {
 bool Raster.accept(Raster &r, const RenderJob &j) {
   if (j.kind == SURROUND_JOB) {
     if (!r.pending_surroundings.samples || j.generation != r.surround_generation) return false;
-    memcpy(r.pending_surroundings.samples + j.x, j.samples, j.count * sizeof(float));
+    memcpy(&r.pending_surroundings.samples[j.x], j.samples, j.count * sizeof(float));
     r.surround_received += j.count;
     Camera c = r.pending_surroundings.camera;
     int step = r.pending_surroundings.step;
-    if (r.surround_received == ((c.width + step - 1) / step) * ((c.height + step - 1) / step)) {
+    if (r.surround_received == (sample_grid_extent(c.width, step)) * (sample_grid_extent(c.height, step))) {
       r.pending_surroundings.recolor(r.settings, r.ramp, false);
       if (r.motion_surroundings && r.surroundings.colors) r.retain_preview(r.surroundings, NULL);
       else r.surroundings.close();
       r.publication++;
-      r.surroundings = r.pending_surroundings;
-      r.pending_surroundings = (SampleImage){0};
+      r.surroundings = _take_image(r.pending_surroundings);
       if (r.step) {
         r.surroundings.project(r.camera, r.pixels, r);
         r.dirty = true;
@@ -1657,18 +1571,17 @@ bool Raster.accept(Raster &r, const RenderJob &j) {
   }
   if (j.generation != r.generation) return false;
   if (j.kind == MARGIN_JOB) {
-    memcpy(r.pending_margin.samples + j.x, j.samples, j.count * sizeof(float));
-    _color_samples(r.pending_margin.colors + j.x, j.samples, j.count, r.settings, r.ramp, r.pending_margin.keys ? r.pending_margin.keys + j.x : NULL);
+    memcpy(&r.pending_margin.samples[j.x], j.samples, j.count * sizeof(float));
+    _color_samples(&r.pending_margin.colors[j.x], j.samples, j.count, r.settings, r.ramp, r.pending_margin.keys ? &r.pending_margin.keys[j.x] : NULL);
     r.margin_received += j.count;
     int step = r.pending_margin.step;
-    if (r.margin_received == ((r.pending_margin.camera.width + step - 1) / step) * ((r.pending_margin.camera.height + step - 1) / step)) {
+    if (r.margin_received == (sample_grid_extent(r.pending_margin.camera.width, step)) * (sample_grid_extent(r.pending_margin.camera.height, step))) {
       bool wide = r.pending_margin.camera.width == r.camera.width + 2 * (r.camera.width / 2);
       SampleImage *finished = wide ? &r.margin : &r.detail_margin;
       if (wide) _smooth_backdrop(r.pending_margin);
       (*finished).close();
       r.publication++;
-      *finished = r.pending_margin;
-      r.pending_margin = (SampleImage){0};
+      *finished = _take_image(r.pending_margin);
     }
     return true;
   }

@@ -1,6 +1,9 @@
 // One instance owns the raster. Each worker instance uses only the job buffer.
 #include "../navigation.x"
 #include "../palette-generator.x"
+#ifdef MSET_GPU
+#include "../gpu-projection.x"
+#endif
 
 static Raster raster;
 static Navigation nav;
@@ -8,7 +11,9 @@ static MapSettings settings;
 static ColorRamp ramp;
 static IndexedPalette indexed;
 static RenderBatch batch;
+#ifdef MSET_GPU
 static GpuProjectionPlan gpu_layers;
+#endif
 
 // An incoming link can place the center between pixels on this display.
 // Keep that point for sharing while native and Wasm both navigate the snapped grid.
@@ -41,7 +46,7 @@ int view_frame(int w, int h, bool resizing) {
 }
 void view_begin_move(void) { nav.begin_move(raster.camera.width, raster.camera.height); }
 void view_move(double x, double y, double to_x, double to_y, double factor) {
-  nav.move_from_start( x, y, to_x, to_y, factor);
+  nav.move_from_start(x, y, to_x, to_y, factor);
 }
 void view_scroll(double x, double y, double octaves) {
   nav.scroll(raster.camera.width, raster.camera.height, x, y, octaves);
@@ -69,13 +74,13 @@ void view_adjust(int saturation, int brightness) {
   settings.brightness = brightness;
 }
 void view_apply_adjustment(void) {
-  update_color_table(settings, ramp);
+  ramp.adjust_index(settings);
   raster.adjust_filters(settings, ramp);
 }
 const uint16_t *view_color_keys(void) => raster.step ? NULL : raster.keys;
-int view_table_rows(void) => (FIRST_COLOR + ramp.count * SEGMENT_COLORS + 255) / 256;
+int view_table_rows(void) => ramp.index_rows();
 const cui_color *view_color_table(void) {
-  update_color_table(settings, ramp);
+  ramp.adjust_index(settings);
   return indexed.adjusted;
 }
 
@@ -110,9 +115,13 @@ ProjectionLayer *view_layer_data(void) => descriptors;
 int view_origin_layer(void) => origin_index;
 unsigned view_publication(void) => raster.publication;
 int view_motion_opacity(double elapsed) => motion_opacity(elapsed);
-float *view_phases(int slot) => filters[slot].coefficients();
+float *view_phases(int slot) {
+  static PhaseTable coefficients;
+  filters[slot].fill_phases(coefficients);
+  return &coefficients.weights[0][0][0];
+}
 
-static ProjectionLayer describe(const SampleImage &layer) {
+static ProjectionLayer _describe(const SampleImage &layer) {
   int step = layer.step;
   return (ProjectionLayer){.pixels = (uintptr_t)layer.colors,
       .cols = (layer.camera.width + step - 1) / step, .rows = (layer.camera.height + step - 1) / step,
@@ -125,21 +134,21 @@ int view_cache_layers(void) {
   if (!raster.pixels) return 0;
   if (!raster.step && !raster.texture_id) raster.texture_id = next_texture_id();
   SampleImage origin = {raster.camera, 1, raster.samples, raster.pixels, .texture_id = raster.texture_id};
-  SampleImage *layers[MAX_LAYERS];
+  SampleSources layers;
   source_count = raster.source_layers(layers, origin);
   for (int i = 0; i < source_count; i++) {
     SampleImage *layer = layers[i];
     if (layer == &origin) origin_index = i;
     else if (!layer.texture_id) layer.texture_id = next_texture_id();
     source_cameras[i] = layer.camera;
-    descriptors[i] = describe(*layer);
+    descriptors[i] = _describe(*layer);
   }
   source_cameras[source_count] = raster.camera;
-  descriptors[source_count] = describe(origin);
+  descriptors[source_count] = _describe(origin);
   return source_count;
 }
 
-static Sampling ProjectionLayer.select_filter(ProjectionLayer &layer, double ratio) {
+static Sampling _select_filter(ProjectionLayer &layer, double ratio) {
   // The fast path always projects a retained grid during camera motion.
   Sampling filter = projection_sampling(ratio, (int)layer.step, (int)layer.cols,
                                         (int)layer.rows, layer.sparse, true, true);
@@ -153,7 +162,7 @@ int view_project_layers(void) {
   destination = view;
   LayerPlan plan = {0};
   for (int i = 0; i <= source_count; i++) {
-    ProjectionLayer *layer = descriptors + i;
+    ProjectionLayer *layer = &descriptors[i];
     Placement place = view.place(source_cameras[i], (int)layer.step, layer.sparse);
     if (!place.ratio && i == source_count) return 0;
     if (place.ratio) place.texture_transform((int)layer.step, layer.x, layer.y, layer.scale);
@@ -169,7 +178,7 @@ int view_project_layers(void) {
   for (int i = 0; i < plan.count; i++) {
     int slot = plan.order[i];
     if (plan.hidden[slot]) continue;
-    filters[slot] = descriptors[slot].select_filter(plan.slots[slot].ratio);
+    filters[slot] = _select_filter(descriptors[slot], plan.slots[slot].ratio);
     descriptors[visible++].order = slot;
   }
   return visible;
@@ -184,10 +193,12 @@ int view_take_margin(void) {
   return batch.count ? offsetof(RenderBatch, jobs) + batch.count * sizeof(RenderJob) : 0;
 }
 
-const MsetGpuLayer *view_gpu_layers(unsigned *count, MsetGpuPlacement *position) {
+#ifdef MSET_GPU
+const MsetGpuLayer *view_gpu_layers(unsigned &count, MsetGpuPlacement &position) {
   destination = nav.camera(raster.camera.width, raster.camera.height);
-  *count = gpu_layers.prepare(raster, destination, *position);
+  count = gpu_layers.prepare(raster, destination, position);
   return gpu_layers.layers;
 }
 
 void view_gpu_invalidate_layers(void) { gpu_layers.invalidate(); }
+#endif

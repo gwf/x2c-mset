@@ -1,5 +1,6 @@
 import "x2cui" with Ui;
 #include <math.h>
+#include <string.h>
 
 // The browser reads these eight unsigned values when it saves or restores a palette.
 typedef struct MapSettings {
@@ -71,4 +72,36 @@ void ColorRamp.colorize(const ColorRamp &ramp, cui_color *pixels, const float *e
       ramp.indexed.base[key] = c;
     }
   }
+}
+
+bool MapSettings.same_keys(const MapSettings &s, const MapSettings &other) =>
+  s.seed == other.seed && s.rotation == other.rotation &&
+  s.stops == other.stops && s.cycles == other.cycles && s.contrast == other.contrast;
+
+int ColorRamp.index_rows(const ColorRamp &ramp) =>
+  (FIRST_COLOR + ramp.count * SEGMENT_COLORS + 255) / 256;
+
+inline void palette_adjust_colors(cui_color *pixels, int count, const MapSettings &s) {
+  if (s.saturation == 100 && s.brightness == 100) return;
+  // Round and clamp saturation to 8-bit channels before applying brightness.
+  // Keep luma in thousandths so half-channel values round consistently.
+  int saturation = s.saturation;
+  float brightness = s.brightness / 100.f;
+  for (int i = 0; i < count; i++) {
+    unsigned char *rgb = (unsigned char *)&pixels[i];
+    int luma = 213 * rgb[0] + 715 * rgb[1] + 72 * rgb[2];
+    for (int k = 0; k < 3; k++) {
+      int mixed = luma * (100 - saturation) + 1000 * rgb[k] * saturation;
+      int channel = (mixed + 50000) / 100000;
+      channel = fmin(255, fmax(0, channel));
+      rgb[k] = fminf(255, channel * brightness);
+    }
+  }
+}
+
+void ColorRamp.adjust_index(const ColorRamp &ramp, const MapSettings &s) {
+  int n = FIRST_COLOR + ramp.count * SEGMENT_COLORS;
+  ramp.indexed.base[1] = CUI_RGB(0);
+  memcpy(ramp.indexed.adjusted, ramp.indexed.base, n * sizeof(cui_color));
+  palette_adjust_colors(ramp.indexed.adjusted, n, s);
 }
