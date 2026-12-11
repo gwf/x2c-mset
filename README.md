@@ -68,7 +68,7 @@ make web
 
 For a native-only Ubuntu 24.04 build, install `build-essential clang cmake git curl python3 pkg-config libgl-dev libx11-dev libglib2.0-dev`. Run `tools/build-toolchain "$PWD/builds/toolchain" --native-only`, set `X2C_HOME` to that directory, and run `make native-dist`.
 
-The ordinary setup script builds x2c and both x2cui targets from x2c revision `ffb6a978257f39f21ea64f4d5553a49acf72f34c`. The x2cui dependency manifest pins CUI at `532c9c23fcbc`. Use a new destination directory for each install. No sibling source checkout is required.
+The ordinary setup script builds x2c and both x2cui targets from x2c revision `9f18f2bf3064c9dba3cbef041602560394dfe8a0`. The x2cui dependency manifest pins CUI at `532c9c23fcbc`. Use a new destination directory for each install. No sibling source checkout is required.
 
 ## Verify and package
 
