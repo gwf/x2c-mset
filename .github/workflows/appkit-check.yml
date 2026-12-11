@@ -1,46 +1,15 @@
-name: MSet 0.2.7 isolated AppKit check
+name: MSet 0.2.7 isolated AppKit export
 on:
   push:
     branches: [codex/mset-appkit-check]
 permissions:
   contents: read
 jobs:
-  appkit:
+  export:
     runs-on: macos-15
     timeout-minutes: 14
     steps:
-      - name: Inspect the shipped bundle and open it on the isolated desktop
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP"
-          curl -fsSL https://flake.org/downloads/mset/mset-macos-arm64.zip -o mset.zip
-          printf '%s  %s\n' 87e8c58d923f721d11945bfe1169c55a60a909bd8ef777f93c59fe90b847304d mset.zip | shasum -a 256 -c
-          ditto -x -k mset.zip .
-          codesign --verify --strict mset.app
-          test "$(mset.app/Contents/MacOS/mset --version)" = 'mset 0.2.7'
-          MSET_GPU=1 ./mset.app/Contents/MacOS/mset > mset-window.log 2>&1 &
-          app=$!
-          trap 'kill "$app" 2>/dev/null || true; cat mset-window.log' EXIT
-          cat > window.swift <<'SWIFT'
-          import CoreGraphics
-          import Foundation
-          import Metal
-          let pid = Int(CommandLine.arguments[1])!
-          print("Metal adapter:", MTLCreateSystemDefaultDevice()?.name ?? "unavailable")
-          for _ in 0..<100 {
-            let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String:Any]] ?? []
-            if windows.contains(where: { ($0[kCGWindowOwnerPID as String] as? Int) == pid && ($0[kCGWindowLayer as String] as? Int) == 0 }) {
-              print("The published bundle has an on-screen content window")
-              exit(0)
-            }
-            Thread.sleep(forTimeInterval: 0.1)
-          }
-          fputs("No on-screen content window from the bundle\n", stderr)
-          exit(1)
-          SWIFT
-          swift window.swift "$app"
-      - name: Check native menus and gestures through AppKit responders
-        if: always() && !cancelled()
+      - name: Export a settled live MSet frame through the native save panel
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
@@ -50,22 +19,36 @@ jobs:
           tools/build-toolchain "$RUNNER_TEMP/mset-toolchain" --native-only
           python3 - <<'PY'
           from pathlib import Path
-          probe = Path('tests/native-gestures.m.in')
-          source = probe.read_text()
-          marker = '    owner.ignoresMouseEvents = YES;'
+          native = Path('native/mac.m')
+          source = native.read_text()
+          marker = '    if ([panel runModal] != NSModalResponseOK) return;'
           assert source.count(marker) == 1
-          menu_check = '''    if (mode == 0) {
-                  NSMenu *main = NSApp.mainMenu;
-                  NSMenu *application = main.itemArray.firstObject.submenu;
-                  NSMenuItem *about = [application itemWithTitle:@"About mset"];
-                  NSMenuItem *quit = [application itemWithTitle:@"Quit mset"];
-                  if (!owner.isVisible || !about.target || !about.action || !quit.action) {
-                      fprintf(stderr, "Expected visible MSet window, About and Quit menu commands\\n");
-                      exit(4);
-                  }
-                  fprintf(stderr, "AppKit window, About menu and Quit menu are available\\n");
+          modal = '''    NSString *directory = NSProcessInfo.processInfo.environment[@"MSET_TEST_EXPORT_DIR"];
+              NSTimer *answer = nil;
+              if (directory) {
+                  panel.directoryURL = [NSURL fileURLWithPath:directory isDirectory:YES];
+                  __block int calls = 0;
+                  answer = [NSTimer timerWithTimeInterval:.3 repeats:YES block:^(NSTimer *timer) {
+                      if (++calls == 16) { [timer invalidate]; [panel cancel:nil]; }
+                      else if (calls >= 3) [panel ok:nil];
+                  }];
+                  [NSRunLoop.mainRunLoop addTimer:answer forMode:NSModalPanelRunLoopMode];
               }
-          '''
-          probe.write_text(source.replace(marker, menu_check + marker))
+              NSModalResponse response = [panel runModal];
+              [answer invalidate];
+              if (response != NSModalResponseOK) return;'''
+          native.write_text(source.replace(marker, modal))
+          harness = Path('tests/native-gestures.py')
+          source = harness.read_text()
+          marker = 'timing = measure.replace("START_INPUT", "test_inputs(viewer.window, mode);")'
+          assert source.count(marker) == 1
+          replacement = 'timing = measure.replace("START_INPUT", "if (mode == 0) { if (!_handle_controls(viewer, 1u << DOWNLOAD_IMAGE, 0)) return 5; start = Time.monotonic().total_seconds(); } test_inputs(viewer.window, mode);")'
+          harness.write_text(source.replace(marker, replacement))
           PY
-          X2C_HOME="$RUNNER_TEMP/mset-toolchain" python3 tests/native-gestures.py --window --runs 1
+          git -c user.name='MSet test fixture' -c user.email='fixture@example.invalid' -c commit.gpgsign=false commit -qam 'Instrument the disposable AppKit test clone'
+          mkdir -p "$RUNNER_TEMP/export-test"
+          MSET_TEST_EXPORT_DIR="$RUNNER_TEMP/export-test" X2C_HOME="$RUNNER_TEMP/mset-toolchain" python3 tests/native-gestures.py --window --runs 1
+          png="$RUNNER_TEMP/export-test/mandelbrot.png"
+          test -s "$png"
+          file "$png" | grep 'PNG image data'
+          sips -g pixelWidth -g pixelHeight "$png"
