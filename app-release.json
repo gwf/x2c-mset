@@ -2,6 +2,7 @@
   "id": "org.flake.mset",
   "slug": "mset",
   "name": "mset",
+  "support": "https://github.com/gwf/x2c-mset/issues",
   "author": "Gary William Flake",
   "version": "0.2.9",
   "build": "6",

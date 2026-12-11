@@ -108,7 +108,7 @@ $(STILL_OUTPUT)/footer-ui.wasm: web/footer-bridge.x canvas.x footer-ui.x footer.
 	"$(WASM_CC)" -O2 --no-entry "builds/obj/wasm/libfooter-ui.a" \
 	  "$(WASM_PACKAGES)/x2cui/wasm/lib/libx2cui.a" "$(WASM_PACKAGES)/x2cui/wasm/lib/libcui.a" "$(WASM_RUNTIME)" \
 	  -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web -sMAX_WEBGL_VERSION=2 \
-	  -sGL_ENABLE_GET_PROC_ADDRESS=1 -sEXPORTED_FUNCTIONS=$(FOOTER_UI_EXPORTS) -sEXPORTED_RUNTIME_METHODS=HEAPU8 \
+	  --emit-symbol-map -sGL_ENABLE_GET_PROC_ADDRESS=1 -sEXPORTED_FUNCTIONS=$(FOOTER_UI_EXPORTS) -sEXPORTED_RUNTIME_METHODS=HEAPU8 \
 	  -o "$(STILL_OUTPUT)/footer-ui.js"
 
 NATIVE_CUI := $(X2C_HOME)/packages/x2cui/native/include
@@ -137,8 +137,9 @@ PLATFORM_OBJ := builds/obj/native/mac.o
 endif
 
 # Wasm rounds multiply and add separately in the orbit iteration.
+CRASH_UI := $(X2C_HOME)/packages/app_crash/include
 UPDATE_UI := $(X2C_HOME)/packages/app_update/include
-NATIVE_FLAGS := --x-include-dir "$(UPDATE_UI)" -g -I builds/generated --c-include-dir builds/generated -O2 -Xcc -ffp-contract=off -I "$(NATIVE_CUI)" --c-include-dir "$(NATIVE_CUI)" --c-include-dir "$(CURDIR)" --c-include-dir "$(CURDIR)/native"
+NATIVE_FLAGS := --x-include-dir "$(CRASH_UI)" --x-include-dir "$(UPDATE_UI)" -g -I builds/generated --c-include-dir builds/generated -O2 -Xcc -ffp-contract=off -I "$(NATIVE_CUI)" --c-include-dir "$(NATIVE_CUI)" --c-include-dir "$(CURDIR)" --c-include-dir "$(CURDIR)/native"
 RENDER_SOURCES := palette-generator.x render.x $(SOURCES)
 NATIVE_SOURCES := native/workers.x navigation.x $(RENDER_SOURCES) canvas.x footer.x footer-ui.x
 
@@ -171,7 +172,9 @@ builds/generated/app-identity.h: app-release.json $(APP_PACKAGE) force-link
 
 .PHONY: notices
 notices: $(X2C_HOME)/packages/x2cui/BUNDLE.json $(GPU_NOTICES)
-	mkdir -p "$(NOTICES)/x2c" "$(NOTICES)/x2cui" "$(NOTICES)/app_update"
+	mkdir -p "$(NOTICES)/file_store" "$(NOTICES)/app_crash" "$(NOTICES)/x2c" "$(NOTICES)/x2cui" "$(NOTICES)/app_update"
+	cp -p "$(X2C_HOME)/packages/file_store/LICENSE" "$(NOTICES)/file_store/"
+	cp -p "$(X2C_HOME)/packages/app_crash/LICENSE" "$(NOTICES)/app_crash/"
 	cp -p "$(X2C_HOME)/packages/app_update/LICENSE" "$(NOTICES)/app_update/"
 	cp -p "$(X2C_HOME)/licenses/"* "$(NOTICES)/x2c/"
 	cp -p "$(X2C_HOME)/packages/x2cui/LICENSES/"* "$(NOTICES)/x2cui/"
@@ -193,10 +196,10 @@ NATIVE_RENDERER := $(if $(filter 1,$(GPU)),$(GPU_PACKAGE),stock)
 ifneq ($(NATIVE_RENDERER),$(shell cat builds/.native-renderer 2>/dev/null))
 builds/mset: force-link
 endif
-builds/mset: $(UPDATE_UI)/app-update-dialog.x builds/generated/app-identity.h native/main.x $(NATIVE_SOURCES) native/host.h $(PLATFORM_OBJ) $(NATIVE_GUI_LIBS) $(NATIVE_GPU_SOURCES) $(NATIVE_GPU_DEPS) Makefile
+builds/mset: $(CRASH_UI)/app-crash-notice.x $(UPDATE_UI)/app-update-dialog.x builds/generated/app-identity.h native/main.x $(NATIVE_SOURCES) native/host.h $(PLATFORM_OBJ) $(NATIVE_GUI_LIBS) $(NATIVE_GPU_SOURCES) $(NATIVE_GPU_DEPS) Makefile
 	mkdir -p "$(@D)"
 	"$(X2C)" build $(NATIVE_FLAGS) $(NATIVE_GPU_FLAGS) --build-dir builds/obj/native/app --output "$@" \
-	  native/main.x "$(UPDATE_UI)/app-update-dialog.x" $(NATIVE_SOURCES) $(NATIVE_GPU_SOURCES) $(PLATFORM_OBJ) $(NATIVE_GPU_ARCHIVES) $(NATIVE_GPU_LINK) $(HOST_LIBS)
+	  native/main.x "$(CRASH_UI)/app-crash-notice.x" "$(UPDATE_UI)/app-update-dialog.x" $(NATIVE_SOURCES) $(NATIVE_GPU_SOURCES) $(PLATFORM_OBJ) $(NATIVE_GPU_ARCHIVES) $(NATIVE_GPU_LINK) $(HOST_LIBS)
 	@printf '%s\n' "$(NATIVE_RENDERER)" > builds/.native-renderer
 
 .PHONY: check-native
@@ -230,10 +233,13 @@ dist: native-dist web-dist
 
 native-dist: native
 ifeq ($(shell uname -s),Linux)
+	$(PACKAGE) symbols builds/private/mset-linux-symbols.zip builds/mset
 	$(PACKAGE) deb builds/mset "$(NOTICES)" "builds/dist/mset-linux-$(shell dpkg --print-architecture).deb"
 else
+	$(PACKAGE) symbols builds/private/mset-macos-symbols.zip builds/mset builds/mset.dSYM
 	$(PACKAGE) mac-zip builds/mset.app "builds/dist/mset-macos-$(shell uname -m).zip"
 endif
 
 web-dist: web-build notices
+	$(PACKAGE) symbols builds/private/mset-web-symbols.zip "$(STILL_OUTPUT)/render.wasm" "$(STILL_OUTPUT)/render.js.symbols" "$(STILL_OUTPUT)/footer-ui.wasm" "$(STILL_OUTPUT)/footer-ui.js.symbols"
 	$(PACKAGE) web-zip "$(STILL_OUTPUT)" "$(NOTICES)" builds/dist/mset-web.zip $(WEB_FILES)

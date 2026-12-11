@@ -16,6 +16,10 @@ Explore the Mandelbrot set on macOS, on Linux, or in a browser. Each viewer open
 
 On macOS and Ubuntu, choose **mset → Check for Updates…**. Choose **Install Update** to install the release from flake.org. Reopen mset to use the new version.
 
+After a native crash, the next launch can show **View Report**. You can
+inspect the diagnostic, copy it, and open this repository's Issues page.
+Sharing is manual. A browser failure can show the same controls on the page.
+
 ## Run from source
 
 With the toolchain installed, run either command from the repository root.
@@ -101,3 +105,5 @@ to include the browser WebGPU checks.
 The application identity and packaging metadata live in `app-release.json`. Use the toolchain built by `tools/build-toolchain` and set `X2C_HOME` to that installation. From the release tag, run `make GPU=1 native-dist` on macOS for the opt-in GPU preview. On Ubuntu 24.04 x86-64, use the native-only stock toolchain and run `make native-dist`. Gather both packages in one directory.
 
 With the GPU-enabled toolchain, run `GPU=1 "$X2C_HOME/bin/x2c-app-package" stage <release-tag> /path/to/gwf.github.io --downloads <package-directory>`. This stages the viewer under `apps/mset/` and the native packages under `downloads/mset/`. Review and publish both directories together. After GitHub Pages deploys, run `node tests/site.cjs https://flake.org/apps/mset/` to verify the public viewer, shared views, embeds, and PNG export. Open `/apps/mset/still.html?gpu&page` to try the GPU preview.
+
+Keep the `builds/private/*-symbols.zip` archives from each release build with its tag for crash diagnosis.

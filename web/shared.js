@@ -1,4 +1,4 @@
-import {showAppFailure} from './app-support.js';
+import {formatAppFailure, showAppFailure, showAppReport, watchWasmFailures} from './app-support.js';
 import {appIdentity} from './app-identity.js';
 import {createProjector} from './project.js';
 import createRenderer from './render.js';
@@ -12,8 +12,10 @@ const params = new URLSearchParams(location.search);
 if (parent !== window) viewport.classList.add('embedded');
 else if (params.has('page')) viewport.classList.add('page');
 if (params.has('fullscreen')) viewport.classList.add('expanded');
+const notice = document.getElementById('viewer-error');
+watchWasmFailures(notice, appIdentity);
 function report(message, cause) {
-  showAppFailure(document.getElementById('viewer-error'), appIdentity, message, cause);
+  showAppFailure(notice, appIdentity, message, cause);
 }
 const core = await createRenderer({onAbort: reason => report('The viewer stopped.', reason)})
   .catch(error => {
@@ -111,10 +113,11 @@ function dispatch() {
   publish();
 }
 
-function fail(error) {
+function fail(reportText) {
+  if (failed) return;
   failed = true;
   pool.forEach(slot => slot.worker.terminate());
-  report(error.message, error);
+  showAppReport(notice, appIdentity, 'The renderer stopped.', reportText);
 }
 
 for (let i = 0; i < Math.min(6, navigator.hardwareConcurrency || 1); i++) {
@@ -122,7 +125,8 @@ for (let i = 0; i < Math.min(6, navigator.hardwareConcurrency || 1); i++) {
   const slot = {worker, busy: false, packet: null};
   pool.push(slot);
   worker.onmessage = ({data}) => {
-    if (data.error) return fail(new Error(data.error));
+    if (failed) return;
+    if (data.report) return fail(data.report);
     slot.packet = data;
     slot.busy = false;
     pendingWorkers--;
@@ -131,7 +135,7 @@ for (let i = 0; i < Math.min(6, navigator.hardwareConcurrency || 1); i++) {
     if (projecting && published) newPass = true;
     dispatch();
   };
-  worker.onerror = fail;
+  worker.onerror = event => fail(formatAppFailure(appIdentity, event.error));
 }
 
 function update(preserveCenter = false) {
@@ -143,7 +147,7 @@ function update(preserveCenter = false) {
   if (gpuReady) core._mset_web_gpu_reset(0);
   projecting = newPass = gpuZoom = false;
   if (!core._view_frame(canvas.width, canvas.height, preserveCenter))
-    return fail(new Error('Could not allocate the view.'));
+    return fail(formatAppFailure(appIdentity, new Error('Could not allocate the view.')));
   completed = false;
   slider.value = core._view_slider();
   controls?.refresh();
@@ -344,7 +348,11 @@ if (params.has('gpu') && !params.has('software') && navigator.gpu && core._mset_
   requestAnimationFrame(startGpuProjection);
 new ResizeObserver(resize).observe(canvas);
 window.onhashchange = () => location.reload();
-controls = await mountFooter(viewport, paletteChanged, readRamp, setDepth, fragment, zoomView, beginMove, moveView, gpuSnapshot);
+controls = await mountFooter(viewport, paletteChanged, readRamp, setDepth, fragment, zoomView, beginMove, moveView, gpuSnapshot)
+  .catch(error => {
+    report('The viewer controls could not start.', error);
+    throw error;
+  });
 if (window.frameElement) parent.postMessage({snapshotReady:true}, location.origin);
 if (params.has('test')) window.sharedViewer = {
   seek(x,y,z) { core._view_seek(x,y,z); update(); },

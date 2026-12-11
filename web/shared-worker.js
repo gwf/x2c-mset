@@ -1,3 +1,5 @@
+import {formatAppFailure} from './app-support.js';
+import {appIdentity} from './app-identity.js';
 import createRenderer from './render.js';
 
 const ready = createRenderer();
@@ -10,4 +12,4 @@ async function compute(data) {
   self.postMessage(data, [data]);
 }
 
-self.onmessage = ({data}) => compute(data).catch(error => self.postMessage({error: error.message}));
+self.onmessage = ({data}) => compute(data).catch(error => self.postMessage({report: formatAppFailure(appIdentity, error)}));
