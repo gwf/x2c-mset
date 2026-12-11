@@ -1,4 +1,4 @@
-name: MSet 0.2.7 isolated AppKit export
+name: MSet isolated AppKit check with backing-scale fix
 on:
   push:
     branches: [codex/mset-appkit-check]
@@ -16,6 +16,8 @@ jobs:
           git clone --quiet --depth 1 --branch v0.2.7 https://github.com/gwf/x2c-mset.git mset-source
           cd mset-source
           test "$(git rev-parse HEAD)" = aeb2e6f05cebdc3efd0bb1379e1349890cc8132a
+          git fetch --quiet --depth 1 origin 7963f1c9a2246708b1db29f5597c47a889420723
+          git show FETCH_HEAD:tests/native-gestures.py > tests/native-gestures.py
           tools/build-toolchain "$RUNNER_TEMP/mset-toolchain" --native-only
           python3 - <<'PY'
           from pathlib import Path
@@ -44,6 +46,19 @@ jobs:
           assert source.count(marker) == 1
           replacement = 'timing = measure.replace("START_INPUT", "if (mode == 0) { if (!_handle_controls(viewer, 1u << DOWNLOAD_IMAGE, 0)) return 5; start = Time.monotonic().total_seconds(); } test_inputs(viewer.window, mode);")'
           harness.write_text(source.replace(marker, replacement))
+          inputs = Path('tests/native-gestures.m.in')
+          source = inputs.read_text()
+          marker = '    owner.ignoresMouseEvents = YES;'
+          assert source.count(marker) == 1
+          menu = '''    if (mode == 0) {
+                  NSMenu *application = NSApp.mainMenu.itemArray.firstObject.submenu;
+                  NSMenuItem *about = [application itemWithTitle:@"About mset"];
+                  NSMenuItem *quit = [application itemWithTitle:@"Quit mset"];
+                  if (!owner.isVisible || !about.target || !about.action || !quit.action) exit(4);
+                  fputs("Verified the visible AppKit window and About and Quit menus\\n", stderr);
+              }
+          '''
+          inputs.write_text(source.replace(marker, menu + marker))
           PY
           git -c user.name='MSet test fixture' -c user.email='fixture@example.invalid' -c commit.gpgsign=false commit -qam 'Instrument the disposable AppKit test clone'
           mkdir -p "$RUNNER_TEMP/export-test"
