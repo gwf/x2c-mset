@@ -43,7 +43,9 @@ python3 tools/serve.py --port 4416 builds/viewer
 
 Open `shared.html?gpu&page` in Chrome with WebGPU and Memory64. The GPU
 viewer caches the settled palette indices and applies brightness and
-saturation changes on the GPU. PNG export copies the visible fractal.
+saturation changes on the GPU. It also projects retained layers while
+zooming when those layers cover the view. PNG export copies the visible
+fractal.
 The regular viewer launches with the existing renderer.
 
 ### Share a view

@@ -21,7 +21,7 @@ const core = await createRenderer({onAbort: reason => report('The viewer stopped
     throw error;
   });
 let projector, projecting = false, newPass = false, cachedDraws = 0;
-let gpuReady = false, gpuRevision = 0, gpuPaletteFrames = 0;
+let gpuReady = false, gpuRevision = 0, gpuPaletteFrames = 0, gpuZoomFrames = 0, gpuZoom = false;
 if (!params.has('software')) {
   try { projector = createProjector(core); }
   catch (error) { console.warn('Using the software projector.', error); }
@@ -69,11 +69,14 @@ function publish() {
       update();
     }
     if (projecting && newPass) {
-      if (!projector.draw(ctx, fade, true)) update();
+      if (!projectZoom(true)) update();
       newPass = false;
     }
-    if (projecting) projector.presentFrame(ctx);
-    else paint();
+    if (projecting) {
+      if (gpuZoom && !core._mset_web_gpu_fade(canvas.width, canvas.height, performance.now() / 1000))
+        update();
+      else if (!gpuZoom) projector.presentFrame(ctx);
+    } else paint();
     if (core._view_preview_ready() && !performance.getEntriesByName('shared-preview').length)
       performance.mark('shared-preview');
     if (projecting || core._view_fading()) publish();
@@ -137,7 +140,8 @@ function update(preserveCenter = false) {
   gpuRevision++;
   gpuCanvas.hidden = true;
   projector?.cameraChanged();
-  projecting = newPass = false;
+  if (gpuReady) core._mset_web_gpu_reset(0);
+  projecting = newPass = gpuZoom = false;
   if (!core._view_frame(canvas.width, canvas.height, preserveCenter))
     return fail(new Error('Could not allocate the view.'));
   completed = false;
@@ -193,6 +197,7 @@ function applyAdjustment() {
   if (!adjustedDisplay) return;
   adjustedDisplay = false;
   core._view_apply_adjustment();
+  if (gpuReady) core._mset_web_gpu_reset(1);
   projector?.reset();
 }
 function readRamp(stops) {
@@ -221,6 +226,7 @@ function paletteChanged(values) {
     colorKey = key;
     gpuRevision++;
     gpuCanvas.hidden = true;
+    if (gpuReady) core._mset_web_gpu_reset(1);
     if (!core._view_palette(seed, rotation, stops, cycles, saturation, contrast, brightness))
       throw Error('Could not generate the palette.');
   }
@@ -264,6 +270,21 @@ function moveView(x, y, toX, toY, factor) {
   // Chrome delivers each finger separately. Paint their combined camera once per refresh.
   requestView(pinching);
 }
+function projectZoom(capture) {
+  if (gpuReady && (!projecting || gpuZoom) &&
+      core._mset_web_gpu_zoom(canvas.width, canvas.height, performance.now() / 1000,
+                            fade !== 0, capture)) {
+    gpuZoom = true;
+    gpuZoomFrames++;
+    gpuCanvas.hidden = false;
+    return true;
+  }
+  if (gpuZoom && gpuReady) core._mset_web_gpu_reset(0);
+  gpuZoom = false;
+  gpuCanvas.hidden = true;
+  return projector?.draw(ctx, fade, capture);
+}
+
 function zoomView(x, y, octaves) {
   clearTimeout(wheelIdle);
   wheelIdle = setTimeout(() => {
@@ -274,7 +295,7 @@ function zoomView(x, y, octaves) {
   applyAdjustment();
   gpuCanvas.hidden = true;
   core._view_scroll(x, y, octaves);
-  if (projector?.draw(ctx, fade, newPass)) {
+  if (projectZoom(newPass)) {
     projecting = true;
     newPass = false;
     cachedDraws++;
@@ -327,5 +348,5 @@ controls = await mountFooter(viewport, paletteChanged, readRamp, setDepth, fragm
 if (window.frameElement) parent.postMessage({snapshotReady:true}, location.origin);
 if (params.has('test')) window.sharedViewer = {
   seek(x,y,z) { core._view_seek(x,y,z); update(); },
-  stats: () => ({completed, pendingWorkers, points: core._view_points(), fading: !!core._view_fading(), step: core._view_step(), peakWorkers, transfers, cachedDraws, gpuPaletteFrames}),
+  stats: () => ({completed, pendingWorkers, points: core._view_points(), fading: !!core._view_fading(), step: core._view_step(), peakWorkers, transfers, cachedDraws, gpuPaletteFrames, gpuZoomFrames}),
 };

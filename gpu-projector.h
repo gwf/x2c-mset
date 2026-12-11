@@ -2,6 +2,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "gpu-projector-layout.h"
 #include <webgpu/webgpu.h>
 
 typedef struct MsetGpuProjector MsetGpuProjector;
@@ -17,10 +18,23 @@ bool mset_gpu_palette(MsetGpuProjector *projector, WGPUCommandEncoder encoder,
                       int width, int height, uint64_t revision, const uint16_t *keys,
                       const void *palette, int rows);
 
-/* Upload an existing software frame for native refinement. */
+/* Upload an existing software frame. It also supplies the first motion fade
+ * when the next frame uses retained GPU samples. */
 bool mset_gpu_pixels(MsetGpuProjector *projector, int width, int height, const void *rgba);
 
-/* Display the last recorded fractal. The host composites its UI after this pass. */
+/* Start a projected camera change using the shared motion opacity function.
+ * Supply previous CPU RGBA only when crossing from software presentation. */
+bool mset_gpu_project(MsetGpuProjector *projector, WGPUCommandEncoder encoder,
+                       uint32_t width, uint32_t height, const MsetGpuLayer *layers,
+                       uint32_t count, MsetGpuPlacement placement, const void *previous_cpu_rgba,
+                       double now, bool fade, bool capture, int (*opacity)(double));
+bool mset_gpu_needs_tick(MsetGpuProjector *projector, double now);
+bool mset_gpu_tick(MsetGpuProjector *projector, WGPUCommandEncoder encoder, double now);
+void mset_gpu_reset_projection(MsetGpuProjector *projector);
+void mset_gpu_invalidate_sources(MsetGpuProjector *projector);
+
+/* Display the last recorded fractal. The host composites its UI after this
+ * pass. Export can instead copy from the borrowed RGBA8 texture. */
 void mset_gpu_show(MsetGpuProjector *projector, WGPUCommandEncoder encoder,
                    WGPUTextureView target);
 

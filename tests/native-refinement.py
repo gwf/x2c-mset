@@ -35,9 +35,11 @@ def build(tree, revision):
         with tarfile.open(fileobj=io.BytesIO(data)) as snapshot:
             snapshot.extractall(tree, filter="data")
     main = tree / "native/main.x"
-    app = main.read_text().replace("with App, Ui;", 'with Offscreen, Ui;\n#include <unistd.h>')
+    app = main.read_text().replace('with App, AppMenu, Ui;', 'with App, Offscreen, Ui;')
+    app = app.replace('with App, Ui;', 'with App, Offscreen, Ui;')
+    app = '#include <unistd.h>\n' + app
     fixture = (root / "tests/native-refinement.x.in").read_text()
-    main.write_text(app[:app.index("int main(void) {")] + fixture + app[app.index("static bool _draw_frame"):])
+    main.write_text(app[:app.index("int main(")] + fixture + app[app.index("static bool _draw_frame"):])
     subprocess.run(["make", "native"], cwd=tree, check=True, stdout=subprocess.DEVNULL)
     return tree / "builds/mset"
 
