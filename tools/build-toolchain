@@ -12,7 +12,7 @@ echo "Building in $scratch"
 git -C "$scratch" init -q
 revision=9f18f2bf3064c9dba3cbef041602560394dfe8a0
 if [ "${GPU:-0}" = 1 ]; then
-    revision=459cfdaaa704f394637a9c99ad89b1d7d86641af
+    revision=c897f62f348b9817f838ec24a6236b0bd37cca0e
 fi
 git -C "$scratch" fetch -q --depth=1 https://github.com/gwf/x2c.git "$revision"
 git -C "$scratch" checkout -q --detach FETCH_HEAD
