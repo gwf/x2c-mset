@@ -1,0 +1,71 @@
+name: MSet 0.2.7 isolated AppKit check
+on:
+  push:
+    branches: [codex/mset-appkit-check]
+permissions:
+  contents: read
+jobs:
+  appkit:
+    runs-on: macos-15
+    timeout-minutes: 14
+    steps:
+      - name: Inspect the shipped bundle and open it on the isolated desktop
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL https://flake.org/downloads/mset/mset-macos-arm64.zip -o mset.zip
+          printf '%s  %s\n' 87e8c58d923f721d11945bfe1169c55a60a909bd8ef777f93c59fe90b847304d mset.zip | shasum -a 256 -c
+          ditto -x -k mset.zip .
+          codesign --verify --strict mset.app
+          test "$(mset.app/Contents/MacOS/mset --version)" = 'mset 0.2.7'
+          MSET_GPU=1 ./mset.app/Contents/MacOS/mset > mset-window.log 2>&1 &
+          app=$!
+          trap 'kill "$app" 2>/dev/null || true; cat mset-window.log' EXIT
+          cat > window.swift <<'SWIFT'
+          import CoreGraphics
+          import Foundation
+          import Metal
+          let pid = Int(CommandLine.arguments[1])!
+          print("Metal adapter:", MTLCreateSystemDefaultDevice()?.name ?? "unavailable")
+          for _ in 0..<100 {
+            let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String:Any]] ?? []
+            if windows.contains(where: { ($0[kCGWindowOwnerPID as String] as? Int) == pid && ($0[kCGWindowLayer as String] as? Int) == 0 }) {
+              print("The published bundle has an on-screen content window")
+              exit(0)
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+          }
+          fputs("No on-screen content window from the bundle\n", stderr)
+          exit(1)
+          SWIFT
+          swift window.swift "$app"
+      - name: Check native menus and gestures through AppKit responders
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          git clone --quiet --depth 1 --branch v0.2.7 https://github.com/gwf/x2c-mset.git mset-source
+          cd mset-source
+          test "$(git rev-parse HEAD)" = aeb2e6f05cebdc3efd0bb1379e1349890cc8132a
+          tools/build-toolchain "$RUNNER_TEMP/mset-toolchain" --native-only
+          python3 - <<'PY'
+          from pathlib import Path
+          probe = Path('tests/native-gestures.m.in')
+          source = probe.read_text()
+          marker = '    owner.ignoresMouseEvents = YES;'
+          assert source.count(marker) == 1
+          menu_check = '''    if (mode == 0) {
+                  NSMenu *main = NSApp.mainMenu;
+                  NSMenu *application = main.itemArray.firstObject.submenu;
+                  NSMenuItem *about = [application itemWithTitle:@"About mset"];
+                  NSMenuItem *quit = [application itemWithTitle:@"Quit mset"];
+                  if (!owner.isVisible || !about.target || !about.action || !quit.action) {
+                      fprintf(stderr, "Expected visible MSet window, About and Quit menu commands\\n");
+                      exit(4);
+                  }
+                  fprintf(stderr, "AppKit window, About menu and Quit menu are available\\n");
+              }
+          '''
+          probe.write_text(source.replace(marker, menu_check + marker))
+          PY
+          X2C_HOME="$RUNNER_TEMP/mset-toolchain" python3 tests/native-gestures.py --window --runs 1
