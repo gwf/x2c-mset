@@ -245,7 +245,12 @@ dist: native-dist web-dist
 native-dist: native
 ifeq ($(shell uname -s),Linux)
 	$(PACKAGE) symbols builds/private/mset-linux-symbols.zip builds/mset
-	$(PACKAGE) deb builds/mset "$(NOTICES)" "builds/dist/mset-linux-$(shell dpkg --print-architecture).deb"
+	# Ubuntu's hicolor theme indexes app icons up to 512 px. Keep the
+	# 1024 px source for macOS and the web, including concurrent builds.
+	mkdir -p builds/deb/art
+	cp app-release.json builds/deb/
+	convert art/app-icon.png -resize 512x512 -strip builds/deb/art/app-icon.png
+	cd builds/deb && $(PACKAGE) deb ../mset ../licenses "../dist/mset-linux-$(shell dpkg --print-architecture).deb"
 else
 	$(PACKAGE) symbols builds/private/mset-macos-symbols.zip builds/mset builds/mset.dSYM
 	$(PACKAGE) mac-zip $(APP) "builds/dist/mset-macos-$(shell uname -m).zip"
