@@ -41,7 +41,9 @@ async function run() {
     landing.on('pageerror', e => errors.push(e.message));
     landing.on('response', r => {if (r.status() >= 400) errors.push(r.status()+' '+r.url());});
     assert.equal((await landing.goto(root.href)).status(),200);
-    assert.equal(await landing.locator('h1').innerText(),'mset');
+    assert.equal(await landing.locator('h1').innerText(),'MSet');
+    assert.match(await landing.locator('#back-view').textContent(),/Back to MSet/);
+    assert.equal(await landing.locator('#mac-install code').innerText(),'MSet.app');
     assert.equal(await landing.locator('#guide h3').count(),3);
     assert(await landing.locator('.intro + #stage > #viewer').isVisible());
     const install = landing.locator('#guide + #install');
@@ -165,7 +167,7 @@ async function run() {
     const nativePalette = '1740915533,0,3,3,67,144,118';
     const nativeURL = new URL('still.html', root);
     nativeURL.hash = 'view='+nativeView.join(',')+'&palette='+nativePalette;
-    embed = '<iframe title="mset" width="640" height="427" src="'+nativeURL.href.replaceAll('&','&amp;')+'"></iframe>';
+    embed = '<iframe title="MSet" width="640" height="427" src="'+nativeURL.href.replaceAll('&','&amp;')+'"></iframe>';
     await fresh.reload();
     const nativeEmbed = await (await fresh.locator('iframe').elementHandle()).contentFrame();
     await settled(nativeEmbed);
@@ -188,7 +190,7 @@ async function run() {
       if (process.env.MSET_SCREENSHOTS) await landing.screenshot({path:process.env.MSET_SCREENSHOTS+'/'+width+'.png',fullPage:true});
     }
     assert.deepEqual(errors,[]);
-    console.log('Verified '+root.href+' — restored camera and palette, identical share/iframe/PNG pixels '+expected+', interactive cross-origin embed, legacy links, Back to mset, Escape, and responsive guide.');
+    console.log('Verified '+root.href+' — restored camera and palette, identical share/iframe/PNG pixels '+expected+', interactive cross-origin embed, legacy links, Back to MSet, Escape, and responsive guide.');
   } finally {
     host.close();
     await browser.close();

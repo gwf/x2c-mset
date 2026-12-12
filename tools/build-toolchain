@@ -44,4 +44,4 @@ if [ "${GPU:-0}" = 1 ]; then
 fi
 cd /
 rm -rf "$scratch"
-echo "Installed mset toolchain in $prefix"
+echo "Installed MSet toolchain in $prefix"

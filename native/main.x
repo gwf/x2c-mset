@@ -273,7 +273,7 @@ static bool _apply_palette(Explorer &e) {
   }
 #endif
   if (!e.ramp.generate(*settings)) {
-    fprintf(stderr, "Could not generate the mset palette.\n");
+    fprintf(stderr, "Could not generate the %s palette.\n", APP_NAME);
     return false;
   }
   e.raster.recolor(*settings, e.ramp);

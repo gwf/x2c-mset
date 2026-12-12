@@ -33,6 +33,7 @@ $(PRESET): web/default-palette.json tools/palette-constants.py
 	python3 tools/palette-constants.py "$<" "$@"
 
 build: native web-build
+web-build: $(STILL_OUTPUT)/app-icon.png $(STILL_OUTPUT)/app.webmanifest
 web-build: $(addprefix $(STILL_OUTPUT)/,$(WEB_SUPPORT)) $(addprefix $(STILL_OUTPUT)/,$(ASSETS) $(SITE_FILES)) $(STILL_OUTPUT)/footer-ui.wasm $(STILL_OUTPUT)/render.wasm $(STILL_OUTPUT)/shared.html
 	@$(RM) "$(STILL_OUTPUT)/PALETTE-LICENSES.txt" "$(STILL_OUTPUT)/palettes.js"
 
@@ -48,6 +49,16 @@ $(STILL_OUTPUT)/app-support.js: $(X2C_HOME)/etc/app-support.js
 
 $(STILL_OUTPUT)/app-identity.js: app-release.json $(APP_PACKAGE) force-link
 	$(PACKAGE) identity-js "$@"
+
+# web-zip generates both files. Use the same output for local previews,
+# without packaging the viewer again on every Wasm rebuild.
+builds/web-icon.zip: app-release.json art/app-icon.png $(APP_PACKAGE)
+	mkdir -p builds/web-icon/empty
+	$(PACKAGE) web-zip builds/web-icon/empty builds/web-icon/empty "$@"
+
+$(STILL_OUTPUT)/app-icon.png $(STILL_OUTPUT)/app.webmanifest: $(STILL_OUTPUT)/%: builds/web-icon.zip
+	mkdir -p "$(@D)"
+	python3 -c 'import pathlib, sys, zipfile; pathlib.Path(sys.argv[1]).write_bytes(zipfile.ZipFile("$<").read("mset-web/$*"))' "$@"
 
 $(addprefix $(STILL_OUTPUT)/,$(ASSETS)): $(STILL_OUTPUT)/%: web/%
 	mkdir -p "$(STILL_OUTPUT)"
@@ -126,13 +137,13 @@ check-footer-shots: footer-shots
 	  cmp "$$reference" "builds/footer-shots/$${reference##*/}" || exit 1; done
 
 NOTICES := builds/licenses
-APP := builds/mset.app/Contents
+APP := builds/MSet.app
 ifeq ($(shell uname -s),Linux)
 NATIVE_BIN := builds/mset
 PLATFORM_OBJ := builds/obj/native/linux.o
 HOST_LIBS := $(shell pkg-config --libs gio-2.0 x11)
 else
-NATIVE_BIN := $(APP)/MacOS/mset
+NATIVE_BIN := $(APP)/Contents/MacOS/mset
 PLATFORM_OBJ := builds/obj/native/mac.o
 endif
 
@@ -161,7 +172,7 @@ notices-gpu:
 .PHONY: native run
 native: builds/mset notices
 ifneq ($(shell uname -s),Linux)
-	$(PACKAGE) mac-bundle builds/mset "$(NOTICES)" builds/mset.app
+	$(PACKAGE) mac-bundle builds/mset "$(NOTICES)" $(APP)
 endif
 
 run: native
@@ -237,7 +248,7 @@ ifeq ($(shell uname -s),Linux)
 	$(PACKAGE) deb builds/mset "$(NOTICES)" "builds/dist/mset-linux-$(shell dpkg --print-architecture).deb"
 else
 	$(PACKAGE) symbols builds/private/mset-macos-symbols.zip builds/mset builds/mset.dSYM
-	$(PACKAGE) mac-zip builds/mset.app "builds/dist/mset-macos-$(shell uname -m).zip"
+	$(PACKAGE) mac-zip $(APP) "builds/dist/mset-macos-$(shell uname -m).zip"
 endif
 
 web-dist: web-build notices
