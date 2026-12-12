@@ -1,7 +1,8 @@
 {
   "id": "org.flake.mset",
   "slug": "mset",
-  "name": "mset",
+  "name": "MSet",
+  "icon": "art/app-icon.png",
   "support": "https://github.com/gwf/x2c-mset/issues",
   "author": "Gary William Flake",
   "version": "0.2.10",

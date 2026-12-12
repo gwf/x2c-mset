@@ -1,4 +1,4 @@
-# Building and shipping mset
+# Building and shipping MSet
 
 Use `app-release.json` for the application identity, version, and download names.
 Build the toolchain with `tools/build-toolchain` and set `X2C_HOME` to its install directory.

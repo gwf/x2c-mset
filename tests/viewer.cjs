@@ -9,7 +9,8 @@ const {chromium} = require('playwright');
 
 const output = path.resolve('builds/viewer');
 const prefix = '/demos/mset/';
-const types = {'.css':'text/css','.js':'text/javascript','.html':'text/html','.wasm':'application/wasm','.json':'application/json'};
+const types = {'.css':'text/css','.js':'text/javascript','.html':'text/html','.wasm':'application/wasm',
+  '.json':'application/json','.png':'image/png','.webmanifest':'application/manifest+json'};
 const server = createServer(async (request, response) => {
   const url = new URL(request.url, 'http://localhost');
   if (url.pathname===prefix+'host.html') {
@@ -105,6 +106,16 @@ async function pixelHash(frame) {
     await reopened.goto(link);
     const full = await (await reopened.locator('#viewer').elementHandle()).contentFrame();
     await ready(full);
+    for (const view of [reopened,full]) {
+      assert.match(await view.title(), /^MSet /);
+      assert.equal(await view.locator('link[rel=icon]').evaluate(link => link.href),root+'app-icon.png');
+      assert.equal(await view.locator('link[rel=manifest]').evaluate(link => link.href),root+'app.webmanifest');
+    }
+    const manifest = await (await ctx.request.get(root+'app.webmanifest')).json();
+    assert.equal(manifest.name,'MSet');
+    assert.equal(manifest.icons[0].src,'app-icon.png');
+    const icon = await ctx.request.get(root+'app-icon.png');
+    assert((await icon.body()).equals(await fs.readFile(require('../app-release.json').icon)), 'MSet icon');
     assert.equal(await pixelHash(full),expected);
     await reopened.goto(root.replace('127.0.0.1','localhost')+'host.html');
     await reopened.setContent('<style>body{margin:0}iframe{width:320px;height:240px}</style>'+embed);

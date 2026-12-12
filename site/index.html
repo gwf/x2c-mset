@@ -4,7 +4,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#141514">
 <meta name="description" content="Explore the Mandelbrot set in your browser. Pan, zoom, change the palette, and share or embed the view you find.">
-<title>mset — Mandelbrot explorer · flake.org</title>
+<title>MSet — Mandelbrot explorer · flake.org</title>
+<link rel="icon" href="./app-icon.png">
+<link rel="manifest" href="./app.webmanifest">
 <link rel="canonical" href="https://flake.org/apps/mset/">
 <link rel="stylesheet" href="landing.css">
 <header class="wrap masthead">
@@ -13,12 +15,12 @@
 <main class="wrap">
   <section aria-labelledby="title">
     <div class="intro">
-      <h1 id="title">mset</h1>
+      <h1 id="title">MSet</h1>
       <p>An interactive Mandelbrot explorer.<br>Follow the boundary to see finer detail.</p>
     </div>
     <div id="stage" data-viewer-fullscreen>
       <iframe id="viewer" title="Interactive Mandelbrot explorer" allow="fullscreen; clipboard-write; web-share" allowfullscreen></iframe>
-      <button type="button" id="back-view" aria-keyshortcuts="Escape"><span aria-hidden="true">←</span> Back to mset</button>
+      <button type="button" id="back-view" aria-keyshortcuts="Escape"><span aria-hidden="true">←</span> Back to MSet</button>
       <noscript>This explorer requires JavaScript and WebAssembly.</noscript>
     </div>
     <div class="tools">
@@ -44,9 +46,9 @@
         <h3>Install on macOS</h3>
         <a href="https://flake.org/downloads/mset/mset-macos-arm64.zip" download aria-describedby="mac-install"><strong>Download for Mac</strong><span>Apple Silicon · macOS 27.2+ · ZIP</span></a>
         <ol class="install" id="mac-install">
-          <li>Unzip the download and double-click <code>mset.app</code>.</li>
-          <li>If macOS says it can’t verify mset, dismiss the alert. This build hasn’t been notarized by Apple.</li>
-          <li>In <strong>System Settings → Privacy &amp; Security</strong>, scroll to <strong>Security</strong>. Find mset and click <strong>Open</strong> if shown. Choose <strong>Open Anyway</strong> and confirm.</li>
+          <li>Unzip the download and double-click <code>MSet.app</code>.</li>
+          <li>If macOS says it can’t verify MSet, dismiss the alert. This build hasn’t been notarized by Apple.</li>
+          <li>In <strong>System Settings → Privacy &amp; Security</strong>, scroll to <strong>Security</strong>. Find MSet and click <strong>Open</strong> if shown. Choose <strong>Open Anyway</strong> and confirm.</li>
         </ol>
       </section>
       <section>
@@ -54,8 +56,8 @@
         <a href="https://flake.org/downloads/mset/mset-linux-amd64.deb" download aria-describedby="linux-install"><strong>Download for Linux</strong><span>Ubuntu 24.04 · x86-64 · DEB</span></a>
         <ol class="install" id="linux-install">
           <li>Open a terminal in the folder where you downloaded the package.</li>
-          <li>Run <code>sudo apt install ./mset-linux-amd64.deb</code> to install mset and its dependencies.</li>
-          <li>In an X11 or XWayland session, start mset from the app menu or run <code>mset</code> in the terminal.</li>
+          <li>Run <code>sudo apt install ./mset-linux-amd64.deb</code> to install MSet and its dependencies.</li>
+          <li>In an X11 or XWayland session, start MSet from the app menu or run <code>mset</code> in the terminal.</li>
         </ol>
       </section>
     </div>

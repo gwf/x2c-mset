@@ -1,20 +1,20 @@
-# mset
+# MSet
 
 Explore the Mandelbrot set on macOS, on Linux, or in a browser. Each viewer opens at the full set, centered on (−0.5, 0) at 1×. Drag to pan, scroll or pinch to zoom, and use the footer to change the palette. The info card lets you copy a view link, copy an iframe, save the visible fractal as a PNG, or prepare a social post.
 
-**Download mset** · [Mac (Apple Silicon ZIP)](https://flake.org/downloads/mset/mset-macos-arm64.zip) · [Linux (Ubuntu 24.04 x86-64 DEB)](https://flake.org/downloads/mset/mset-linux-amd64.deb)
+**Download MSet** · [Mac (Apple Silicon ZIP)](https://flake.org/downloads/mset/mset-macos-arm64.zip) · [Linux (Ubuntu 24.04 x86-64 DEB)](https://flake.org/downloads/mset/mset-linux-amd64.deb)
 
-[![Mandelbrot set in the mset viewer](docs/viewer.png)](https://flake.org/apps/mset/)
+[![Mandelbrot set in the MSet viewer](docs/viewer.png)](https://flake.org/apps/mset/)
 
 [Open the live viewer and quick guide](https://flake.org/apps/mset/). Choose **Download snapshot** below the viewer to save the current view as a PNG. Inside **Help & Share**, choose **Copy link** to share a full-page view or **Copy embed** to put the interactive viewer on another website.
 
 ## Run a download
 
-- **Mac.** Unzip the download and open `mset.app`. This Apple Silicon build requires macOS 27.2 or later and is ad hoc signed. It has no Apple notarization. If macOS blocks the first launch, use System Settings → Privacy & Security → Open Anyway.
-- **Linux.** On Ubuntu 24.04 x86-64, run `sudo apt install ./mset-linux-amd64.deb` to install the app and its dependencies. Start **mset** from the app menu or run `mset` in a terminal. The viewer uses X11 and can run under XWayland. Drag to pan and scroll to zoom.
+- **Mac.** Unzip the download and open `MSet.app`. This Apple Silicon build requires macOS 27.2 or later and is ad hoc signed. It has no Apple notarization. If macOS blocks the first launch, use System Settings → Privacy & Security → Open Anyway.
+- **Linux.** On Ubuntu 24.04 x86-64, run `sudo apt install ./mset-linux-amd64.deb` to install the app and its dependencies. Start **MSet** from the app menu or run `mset` in a terminal. The viewer uses X11 and can run under XWayland. Drag to pan and scroll to zoom.
 - **Browser.** To run the web package locally, unzip `mset-web.zip` and run `python3 serve.py --open` in the extracted directory.
 
-On macOS and Ubuntu, choose **mset → Check for Updates…**. Choose **Install Update** to install the release from flake.org. Reopen mset to use the new version.
+On macOS and Ubuntu, choose **MSet → Check for Updates…**. Choose **Install Update** to install the release from flake.org. Reopen MSet to use the new version.
 
 After a native crash, the next launch can show **View Report**. You can
 inspect the diagnostic, copy it, and open this repository's Issues page.
@@ -29,9 +29,9 @@ With the toolchain installed, run either command from the repository root.
 | `make web` | Build the Wasm viewer, start the loopback server on port 4416, and open one tab in the default browser. |
 | `make run` | Build and launch the native x2cui application. |
 
-On macOS, `make native` builds `builds/mset.app` and the command-line entry point `builds/mset`. Native refinement uses up to two sampling batches while the camera moves. After 50 ms without a camera change, it can use one batch per available logical core.
+On macOS, `make native` builds `builds/MSet.app` and the command-line entry point `builds/mset`. Native refinement uses up to two sampling batches while the camera moves. After 50 ms without a camera change, it can use one batch per available logical core.
 
-`make web-build` writes the static viewer to `builds/viewer/`. Serve this directory over HTTP. Its index opens the landing page. Open `still-embed.html` for the resizable viewer. Native and Wasm use the same x2c renderer for sampling, refinement, seeded palette generation, and palette arithmetic. Chrome caches settled palette indices on the GPU for brightness and saturation changes. Open `?full` for the full-page view. Back to mset or Escape returns to the guide with the current camera and palette. The viewer uses WebAssembly Memory64, Web Workers, and WebGL 2. We test with Chrome.
+`make web-build` writes the static viewer to `builds/viewer/`. Serve this directory over HTTP. Its index opens the landing page. Open `still-embed.html` for the resizable viewer. Native and Wasm use the same x2c renderer for sampling, refinement, seeded palette generation, and palette arithmetic. Chrome caches settled palette indices on the GPU for brightness and saturation changes. Open `?full` for the full-page view. Back to MSet or Escape returns to the guide with the current camera and palette. The viewer uses WebAssembly Memory64, Web Workers, and WebGL 2. We test with Chrome.
 
 On Linux, `make native` builds `builds/mset` and `make native-dist` produces the installable Debian package.
 
