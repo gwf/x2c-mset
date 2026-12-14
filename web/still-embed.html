@@ -19,6 +19,7 @@
 </style>
 <main data-viewer-fullscreen><iframe title="Interactive Mandelbrot viewer" allowfullscreen></iframe><button id="resize" aria-label="Resize viewer" title="Drag to resize, or use arrow keys"></button></main>
 <script type="module">
+  import {replaceViewURL} from './share.js';
   const frame = document.querySelector('iframe');
   const host = frame.parentElement, handle = document.querySelector('#resize');
   let drag;
@@ -57,7 +58,7 @@
   window.addEventListener('message', event => {
     if (event.origin === location.origin && event.source === frame.contentWindow &&
         typeof event.data?.view === 'string' && event.data.view.startsWith('#view='))
-      history.replaceState(null, '', event.data.view);
+      replaceViewURL(event.data.view);
   });
 </script>
 </html>

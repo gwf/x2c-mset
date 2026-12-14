@@ -3,6 +3,7 @@ import {appIdentity} from './app-identity.js';
 import {createProjector} from './project.js';
 import createRenderer from './render.js';
 import {mountFooter, initialColors} from './footer.js';
+import {replaceViewURL} from './share.js';
 
 const canvas = document.querySelector('canvas'), viewport = canvas.closest('main');
 const slider = document.querySelector('.zoom-slider');
@@ -36,7 +37,7 @@ const ctx = bitmap || canvas.getContext('2d', {alpha: false});
 const software = bitmap ? new OffscreenCanvas(1, 1).getContext('2d', {alpha: false}) : ctx;
 const pool = [];
 let controls, colors, paintFrame = 0, inputPending = false, failed = false, completed = false;
-let inputFrame, wheelIdle = 0;
+let inputFrame, wheelIdle = 0, moveIdle = 0;
 let pinching = false;
 let pendingWorkers = 0, peakWorkers = 0, transfers = 0;
 const fade = params.get('fade') === '0' || matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : .5;
@@ -47,11 +48,21 @@ function fragment() {
 }
 
 function syncLink() {
+  if (moveIdle) return;
   const hash = fragment();
-  if (location.hash === hash) return;
-  history.replaceState(null, '', hash);
-  if (window.frameElement) parent.postMessage({view: hash}, location.origin);
+  replaceViewURL(hash, () => {
+    if (window.frameElement) parent.postMessage({view: hash}, location.origin);
+  });
 }
+
+function flushLink() {
+  if (!moveIdle) return;
+  clearTimeout(moveIdle);
+  moveIdle = 0;
+  // For pending input, update() snaps the camera to the pixel grid before syncLink().
+  if (!inputPending) syncLink();
+}
+viewport.addEventListener('lostpointercapture', flushLink);
 
 function paint() {
   if (projecting || !core._view_present(performance.now() / 1000, fade)) return;
@@ -273,6 +284,9 @@ function moveView(x, y, toX, toY, factor) {
   core._view_move(x, y, toX, toY, factor);
   // Chrome delivers each finger separately. Paint their combined camera once per refresh.
   requestView(pinching);
+  // After the first frame, defer link updates until release or a pause.
+  clearTimeout(moveIdle);
+  moveIdle = setTimeout(flushLink, 250);
 }
 function projectZoom(capture) {
   if (gpuReady && (!projecting || gpuZoom) &&

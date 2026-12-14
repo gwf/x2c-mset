@@ -268,6 +268,45 @@ async function footerMotion(browser, origin) {
   } finally { await page.close(); }
 }
 
+async function historyLimit(browser, origin) {
+  const page = await browser.newPage({viewport:{width:480,height:320}});
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    await page.goto(origin + '/?full#view=-0.72,0.12,3');
+    const frame = page.frames().find(f => f.parentFrame());
+    await page.waitForFunction(() => {
+      const viewer = document.getElementById('viewer').contentWindow;
+      return viewer.performance.getEntriesByName('shared-done').length &&
+        viewer.location.hash === location.hash && !document.getElementById('snapshot').disabled;
+    });
+    const before = await frame.evaluate(readView);
+    // Either document can hit WebKit's page-wide limit first.
+    for (const context of [frame,page]) await context.evaluate(() => {
+      const replace = history.replaceState;
+      history.replaceState = function() {
+        history.replaceState = replace;
+        throw new DOMException('History limit', 'SecurityError');
+      };
+    });
+    await page.mouse.move(120,110);
+    await page.mouse.down();
+    await page.mouse.move(184,110,{steps:4});
+    await page.mouse.up();
+    const expected = await frame.evaluate(() => {
+      let link;
+      Object.defineProperty(navigator,'clipboard',{value:{writeText:async text => { link = text; }}});
+      document.getElementById('copy-link').click();
+      return link;
+    });
+    assert.notEqual(new URL(expected).hash,new URL(page.url()).hash);
+    assert.notEqual((await frame.evaluate(readView)).pixels,before.pixels);
+    await page.waitForFunction(link => location.href === link,expected,{timeout:5000});
+    assert.equal(new URL(frame.url()).hash,new URL(expected).hash);
+    assert.deepEqual(errors,[]);
+  } finally { await page.close(); }
+}
+
 async function pinch(browser, origin) {
   const page = await browser.newPage({viewport:{width:480,height:320},deviceScaleFactor:2,hasTouch:true});
   try {
@@ -303,7 +342,27 @@ async function pinch(browser, origin) {
     const touch = (type,xs,y) => cdp.send('Input.dispatchTouchEvent',{
       type,touchPoints:xs.map((x,id) => ({x,y,id}))
     });
+    // WebKit limits history writes across the viewer and its embedding page.
+    // The picture must follow a drag without a URL change for each frame.
+    const panStart = await page.evaluate(readView);
+    const links = new Set();
+    await touch('touchStart',[120],110);
+    for (const x of [136,152,168,184]) {
+      await touch('touchMove',[x],110);
+      links.add(await page.evaluate(() => new Promise(resolve =>
+        requestAnimationFrame(() => resolve(location.hash)))));
+    }
+    const moving = await page.evaluate(readView);
+    await touch('touchEnd',[]);
+    await settled();
     const start = await page.evaluate(readView);
+    assert.notEqual(moving.pixels,panStart.pixels,'The canvas must move before release');
+    assert.equal(links.size,1,'A continuous drag must not rewrite the link each frame');
+    // At 1x the 480-by-320 viewport spans three units vertically.
+    const shift = 64 * 3 / (320 * panStart.camera[2]);
+    assert(Math.abs(start.camera[0] - panStart.camera[0] + shift) < 1e-12,
+      'The final link must include the full drag of 64 CSS pixels');
+
     // Each finger gets its own pointermove. The camera published for the frame
     // must include both fingers, even when they cross the footer.
     await page.evaluate(() => {
@@ -364,5 +423,7 @@ async function pinch(browser, origin) {
     console.log('Verified eased entry, exit, reversal and reduced motion.');
     await pinch(browser,origin);
     console.log('Checked touch pinch at the default iteration ceiling.');
+    await historyLimit(browser,origin);
+    console.log('Verified dragging and link recovery after refused history updates.');
   } finally { await browser.close(); }
 })().catch(error => {console.error(error);process.exitCode=1;});

@@ -1,3 +1,36 @@
+// WebKit limits history writes across the page and its frames. Keep only
+// the latest view while blocked, and retry over one ten-second window.
+let pending, retry = 0;
+export function replaceViewURL(value, changed) {
+  const url = new URL(value, pending?.url ?? location.href);
+  pending = {url, changed};
+  if (!retry) writeViewURL(0);
+}
+
+function writeViewURL(attempt) {
+  retry = 0;
+  const request = pending;
+  pending = null;
+  if (request.url.href === location.href) return;
+  try { history.replaceState(null, '', request.url); }
+  catch (error) {
+    if (error.name !== 'SecurityError') throw error;
+    if (attempt < 4) {
+      pending = request;
+      retry = setTimeout(() => writeViewURL(attempt + 1), (attempt + 1) * 1000);
+    }
+    return;
+  }
+  request.changed?.();
+}
+
+// A link opened in this tab supersedes any queued camera update.
+window.addEventListener('hashchange', () => {
+  clearTimeout(retry);
+  retry = 0;
+  pending = null;
+});
+
 // Use an absolute URL so the copied iframe also works on another site.
 export function viewerURL(fragment, fullPage = false) {
   const url = new URL(fullPage ? './' : 'still.html', import.meta.url);

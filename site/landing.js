@@ -1,4 +1,4 @@
-import {viewerURL} from './share.js';
+import {replaceViewURL, viewerURL} from './share.js';
 
 const frame = document.getElementById('viewer');
 const openView = document.getElementById('open-view');
@@ -20,7 +20,7 @@ function setMode(full) {
   const url = new URL(location.href);
   url.search = full ? 'full' : '';
   url.hash = fragment;
-  history.replaceState(null, '', url);
+  replaceViewURL(url);
   if (full) back.focus({preventScroll:true});
   else {
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -43,7 +43,7 @@ window.addEventListener('hashchange', event => {
   if (hash.startsWith('#view=') && hash !== currentView()) {
     // A different shared link in this tab starts a new viewer session.
     // Replacing iframe.src with another fragment can leave its old workers running.
-    history.replaceState(null, '', event.newURL);
+    replaceViewURL(event.newURL);
     location.reload();
   }
 });
@@ -53,7 +53,7 @@ window.addEventListener('message', event => {
   if (typeof event.data?.view !== 'string' || !event.data.view.startsWith('#view=')) return;
   fragment = currentView();
   openView.href = viewerURL(fragment, true);
-  if (expanded || location.hash.startsWith('#view=')) history.replaceState(null, '', fragment);
+  if (expanded || location.hash.startsWith('#view=')) replaceViewURL(fragment);
 });
 openView.addEventListener('click', event => {
   if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
