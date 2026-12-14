@@ -109,6 +109,7 @@ async function pixelHash(frame) {
     for (const view of [reopened,full]) {
       assert.match(await view.title(), /^MSet /);
       assert.equal(await view.locator('link[rel=icon]').evaluate(link => link.href),root+'app-icon.png');
+      assert.equal(await view.locator('link[rel=apple-touch-icon]').evaluate(link => link.href),root+'app-icon.png');
       assert.equal(await view.locator('link[rel=manifest]').evaluate(link => link.href),root+'app.webmanifest');
     }
     const manifest = await (await ctx.request.get(root+'app.webmanifest')).json();
@@ -116,6 +117,18 @@ async function pixelHash(frame) {
     assert.equal(manifest.icons[0].src,'app-icon.png');
     const icon = await ctx.request.get(root+'app-icon.png');
     assert((await icon.body()).equals(await fs.readFile(require('../app-release.json').icon)), 'MSet icon');
+    // Apple applies its own corner mask to the square artwork.
+    assert(await reopened.evaluate(async () => {
+      const img = new Image();
+      img.src = document.querySelector('link[rel=apple-touch-icon]').href;
+      await img.decode();
+      if (img.width !== 1024 || img.height !== 1024) return false;
+      const ctx = new OffscreenCanvas(img.width,img.height).getContext('2d');
+      ctx.drawImage(img,0,0);
+      const rgba = ctx.getImageData(0,0,img.width,img.height).data;
+      for (let i=3;i<rgba.length;i+=4) if (rgba[i] !== 255) return false;
+      return true;
+    }), 'The 1024px app icon must be opaque through all four corners');
     assert.equal(await pixelHash(full),expected);
     await reopened.goto(root.replace('127.0.0.1','localhost')+'host.html');
     await reopened.setContent('<style>body{margin:0}iframe{width:320px;height:240px}</style>'+embed);
