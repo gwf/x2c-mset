@@ -1,0 +1,8 @@
+<link rel="icon" href="../mset-offline/app-icon.png">
+<link rel="apple-touch-icon" href="../mset-offline/app-icon.png">
+<link rel="manifest" href="../mset-offline/app.webmanifest">
+<script>
+if (window.top === window && (navigator.standalone || matchMedia('(display-mode: standalone)').matches)) {
+ location.replace('../mset-offline/' + location.hash);
+}
+</script>

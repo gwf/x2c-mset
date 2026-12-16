@@ -137,3 +137,16 @@ installed. The test restarts Chromium offline with a disposable profile.
 On macOS, run `swiftc -parse-as-library tests/home-screen.swift -o "$work/check"`
 and `"$work/check" "$work/offline"`. This check stops its private server
 and reopens the app in the same WebKit session.
+
+### Pair the landing page with the offline viewer
+
+When both directories are hosted on one HTTPS origin, run
+`tools/build-landing "$work/landing"` from the same export. Stage its four
+files under `/apps/mset/` alongside the ordinary web assets. Keep the
+complete offline package at `/apps/mset-offline/`. The ordinary web build
+alone still uses its own viewer and manifest.
+
+Check the guide, embedded viewer, Download snapshot, Full screen and Back.
+In Safari, use Add to Home Screen on the guide itself. The icon should
+open only the viewer. Wait for offline setup before checking a relaunch
+without a network connection.
