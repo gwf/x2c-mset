@@ -1,3 +1,4 @@
+import {appIdentity} from './app-identity.js';
 import {viewerURL, embedMarkup} from './share.js';
 import defaultPalette from './default-palette.json' with {type: 'json'};
 import createFooter from './footer-ui.js';
@@ -6,7 +7,7 @@ import createFooter from './footer-ui.js';
 // browser accessibility and invoke the viewer's existing navigation handlers.
 const names = [null, 'previous', 'next', 'rotation', 'tray', 'fullscreen',
   'depth', 'info', 'copy-link', 'copy-embed', 'author-link', 'x2c-link', 'download-image', 'post-view',
-  'stops', 'cycles', 'phase', 'saturation', 'contrast', 'brightness', 'accept-palette', 'reset-palette', 'cancel-palette', 'repo-link'];
+  'stops', 'cycles', 'phase', 'saturation', 'contrast', 'brightness', 'accept-palette', 'reset-palette', 'cancel-palette', 'repo-link', 'reset-view', 'home-link'];
 // A shared link stores the palette as seed,rotation,stops,cycles,saturation,
 // contrast,brightness. Read it before the viewer rewrites the hash.
 const paletteFields = [[0, 0, 0xffffffff], [1, 0, 359], [2, 2, 24], [7, 1, 10],
@@ -34,7 +35,17 @@ export async function mountFooter(viewport, setPalette, readRamp, setDepth, view
   const overlay = byId('controls-overlay'), canvas = viewport.querySelector('canvas');
   const elements = names.map(name => name === 'depth' ? viewport.querySelector('.zoom-slider') : byId(name));
   const wasm = await createFooter({canvas: overlay});
-  if (!wasm._footer_init()) throw Error('Could not initialize the WebGL 2 controls.');
+  const app = window.frameElement?.hasAttribute('data-mset-app');
+  if (app) {
+    byId('info').textContent = 'MSet menu';
+    byId('help-share').setAttribute('aria-label', 'MSet');
+    byId('help-share').querySelector('h2').textContent = 'MSet';
+    byId('home-link').href = appIdentity.homepage;
+    byId('home-link').hidden = false;
+    byId('reset-view').hidden = false;
+    byId('reset-view').onclick = () => location.replace(viewerURL(''));
+  }
+  if (!wasm._footer_init(Number(!!app))) throw Error('Could not initialize the WebGL 2 controls.');
   const test = new URLSearchParams(location.search).has('test');
   let lastView, paletteKey, popup = 0;
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');

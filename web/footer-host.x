@@ -11,7 +11,8 @@
 static cui_gl_renderer *renderer;
 static Ui ui;
 
-int footer_init(void) {
+int footer_init(bool app_menu) {
+  footer_app_menu(app_menu);
   EmscriptenWebGLContextAttributes attrs;
   emscripten_webgl_init_context_attributes(&attrs);
   attrs.majorVersion = 2;

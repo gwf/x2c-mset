@@ -8,7 +8,7 @@ enum {
   PREVIOUS = 1, NEXT, RAMP, TRAY, FULLSCREEN, DEPTH, INFO,
   COPY_LINK, COPY_EMBED, AUTHOR_LINK, X2C_LINK, DOWNLOAD_IMAGE, POST_VIEW,
   STOPS, CYCLES, PHASE, SATURATION, CONTRAST, BRIGHTNESS,
-  ACCEPT_PALETTE, RESET_PALETTE, CANCEL_PALETTE, REPO_LINK, CONTROL_COUNT
+  ACCEPT_PALETTE, RESET_PALETTE, CANCEL_PALETTE, REPO_LINK, RESET_VIEW, HOME_LINK, CONTROL_COUNT
 };
 enum { PALETTE_CHANGED = CONTROL_COUNT };
 enum { INFO_OPEN = 1, PALETTE_OPEN = 2 };
@@ -17,10 +17,13 @@ static cui_rect bounds[CONTROL_COUNT];
 static Ui context;
 static unsigned events;
 static bool fullscreen;
+static bool app_menu;
+
+void footer_app_menu(bool enabled) { app_menu = enabled; }
 static float depth;
 static MapSettings opening;
 static MapSettings *editing;
-static bool close_palette, dismissing_tray;
+static bool close_palette, dismissing_tray, dismissing_menu;
 static int mirror_focus;
 // footer.js reports what a Post click did: 1 copied the image, 2 could not.
 static int post_notice;
@@ -99,7 +102,7 @@ void footer_draw(Ui ui, cui_vec2 size, float reveal, ColorRamp &ramp) {
     ui.spacer();
     _toolbar(ui, size.x, reveal, ramp);
   }
-  if (!ui.mouse_down(CUI_MOUSE_LEFT)) dismissing_tray = false;
+  if (!ui.mouse_down(CUI_MOUSE_LEFT)) dismissing_tray = dismissing_menu = false;
   // Popup actions run inside a scoped widget ID. Close the outer popover
   // here, in the same ID scope where it was opened.
   if (close_palette) {
@@ -416,61 +419,92 @@ static void _action(Ui ui, int id, const char *icon, const char *title, const ch
   bool done = copied == id && since < 1.5;
   if (done) cui_request_wakeup(ui, (float)(1.5 - since));
   if (done) detail = "Copied";
-  if (ui.list_item(title, icon: done ? CUI_ICON_CHECK : icon, subtitle: brief ? NULL : detail)) {
+  const char *symbol = done ? CUI_ICON_CHECK : icon;
+  bool clicked = false;
+  if (app_menu) {
+    // Lay out the icon at the first line inside the same hit target as the text.
+    ui.box (dir: stack, width: fill, pad_left: 12) {
+      clicked = ui.list_item(title, icon: "", subtitle: brief ? NULL : detail);
+      _mark(ui, id);
+      ui.row (pad_top: 11) { ui.icon(symbol, 16, text_secondary); }
+    }
+  } else {
+    clicked = ui.list_item(title, icon: symbol, subtitle: brief ? NULL : detail);
+    _mark(ui, id);
+  }
+  if (clicked) {
     _changed(id);
     if (id == COPY_LINK || id == COPY_EMBED) {
       copied = id;
       copied_at = Time.monotonic().total_seconds();
     }
   }
-  _mark(ui, id);
 }
 
 static void _info_card(Ui ui, float width, float height) {
-  bool tight = height < 400;
-  ui.row (width: fill, pad: 6, justify: end) {
+  bool tight = height < (app_menu ? 488 : 400);
+  bool short_panel = app_menu && height < 360;
+  ui.row (width: fill, pad: app_menu ? 0 : 6, justify: end) {
     cui_vec2 mouse = ui.mouse_pos();
     bool emphasized =
         footer_over_info(mouse.x, mouse.y) || mirror_focus == INFO || ui.popover_is_open("info");
     float emphasis =
         cui_animate_spring(ui, cui_make_id(ui, "info-emphasis"), emphasized ? 1 : 0, .16f, 0);
     cui_color background = CUI_RGBA(0x0e0f1200);
-    background.a = (unsigned char)(150 * emphasis);
+    if (!app_menu) background.a = (unsigned char)(150 * emphasis);
     ui.box (id: "info-pill", dir: row, align: center, radius: 14, bg: background,
-           opacity: .6f + .4f * emphasis) {
-      if (ui.icon_button(info, size: sm, tooltip: "Help & Share")) footer_adjust(INFO, 0);
+           opacity: app_menu ? 1 : .6f + .4f * emphasis) {
+      if (app_menu) {
+        // The centered panel closes on press outside its anchor. Do not reopen on release.
+        if (ui.popover_is_open("info") && cui_mouse_clicked(ui, CUI_MOUSE_LEFT))
+          dismissing_menu = footer_over_info(mouse.x, mouse.y);
+        if (ui.icon_button(ellipsis, size: lg) && !dismissing_menu) footer_adjust(INFO, 0);
+      } else if (ui.icon_button(info, size: sm, tooltip: "Help & Share")) footer_adjust(INFO, 0);
       _mark(ui, INFO);
-      ui.popover ("info", width: fminf(300, width - 20), placement: bottom_end, pad: tight ? 10 : 14,
-                 gap: tight ? 3 : 6) {
-        ui.heading("Help & Share", 4);
-        // Short canvases drop the row descriptions, and the smallest drop the instructions too.
-        if (height >= 280)
-          ui.secondary("Drag to pan. Scroll or pinch to zoom. Edit the color map at the bottom.");
-        if (!tight) ui.gap(4);
-        ui.column (width: fill, gap: 0) {
-          const char *posted = "Share this view";
-          if (post_notice == 1) posted = "Image copied. Paste it into your post.";
-          if (post_notice == 2) posted = "Use Download image to attach a picture.";
-          _action(ui, POST_VIEW, CUI_ICON_SHARE_2, "Social post", posted, tight);
-          _action(ui, COPY_LINK, CUI_ICON_LINK, "Copy link", "Opens this view as a full page", tight);
-          _action(ui, COPY_EMBED, CUI_ICON_CODE, "Copy embed", "An iframe for your own page", tight);
-          _action(ui, DOWNLOAD_IMAGE, CUI_ICON_DOWNLOAD, "Download image", "Saves this view as a PNG",
-                  tight);
-        }
-        if (!tight) ui.gap(4);
-        ui.row (width: fill, wrap: true, gap: 4, align: center) {
-          ui.secondary("Made by");
-          if (ui.link("GWF")) _changed(AUTHOR_LINK);
-          _mark(ui, AUTHOR_LINK);
-          ui.secondary("in");
-          ui.row (gap: 0, align: center) {
-            if (ui.link("x2c")) _changed(X2C_LINK);
-            _mark(ui, X2C_LINK);
-            ui.secondary(".");
-          }
-          if (ui.link("GitHub")) _changed(REPO_LINK);
-          _mark(ui, REPO_LINK);
-        }
+    }
+  }
+  // Anchor the Home Screen panel to the full width below the menu button.
+  if (app_menu) ui.canvas("menu-anchor", fill, CUI_PX(0), NULL, NULL, 0);
+  ui.popover ("info", width: fminf(short_panel ? 484 : 300, width - 20),
+             placement: app_menu ? CUI_PLACE_BOTTOM : CUI_PLACE_BOTTOM_END,
+             pad: short_panel ? 5 : tight ? 10 : 14, gap: short_panel ? 1 : tight ? 3 : 6) {
+    ui.heading(app_menu ? "MSet" : "Help & Share", 4);
+    // A wider panel keeps the instructions on one line in short landscape views.
+    if (app_menu || height >= 280)
+      ui.secondary("Drag to pan. Scroll or pinch to zoom. Edit the color map at the bottom.");
+    if (!tight) ui.gap(4);
+    ui.column (width: fill, gap: 0) {
+      const char *posted = "Share this view";
+      if (post_notice == 1) posted = "Image copied. Paste it into your post.";
+      if (post_notice == 2) posted = "Use Download image to attach a picture.";
+      _action(ui, POST_VIEW, CUI_ICON_SHARE_2, "Social post", posted, tight);
+      _action(ui, COPY_LINK, CUI_ICON_LINK, "Copy link", "Opens this view as a full page", tight);
+      _action(ui, COPY_EMBED, CUI_ICON_CODE, "Copy embed", "An iframe for your own page", tight);
+      _action(ui, DOWNLOAD_IMAGE, CUI_ICON_DOWNLOAD, "Download image", "Saves this view as a PNG",
+              tight);
+    }
+    if (!tight && !app_menu) ui.gap(4);
+    if (app_menu) {
+      ui.separator();
+      _action(ui, RESET_VIEW, CUI_ICON_ROTATE_CCW, "Reset view and palette", NULL, true);
+      ui.separator();
+    }
+    ui.row (width: fill, wrap: true, gap: 4, align: center) {
+      ui.secondary("Made by");
+      if (ui.link("GWF")) _changed(AUTHOR_LINK);
+      _mark(ui, AUTHOR_LINK);
+      ui.secondary("in");
+      ui.row (gap: 0, align: center) {
+        if (ui.link("x2c")) _changed(X2C_LINK);
+        _mark(ui, X2C_LINK);
+        ui.secondary(".");
+      }
+      if (ui.link("GitHub")) _changed(REPO_LINK);
+      _mark(ui, REPO_LINK);
+      if (app_menu) {
+        ui.secondary("\xc2\xb7");
+        if (ui.link("MSet home")) _changed(HOME_LINK);
+        _mark(ui, HOME_LINK);
       }
     }
   }
