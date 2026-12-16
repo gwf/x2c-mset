@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Build the installable viewer from this export with the shared x2c packager."""
+
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import sys
+import tempfile
+
+if len(sys.argv) != 3 or not os.environ.get("X2C_HOME"):
+    sys.exit("Set X2C_HOME and run tools/build-home-screen X2C_CHECKOUT NEW_DIRECTORY")
+pack = Path(sys.argv[1]).resolve() / "tools/app-package/home-screen/package.mjs"
+output = Path(sys.argv[2]).resolve()
+if output.exists() or not pack.is_file():
+    sys.exit("Choose an x2c checkout with the Home Screen packager and a new output directory.")
+
+root = Path(__file__).resolve().parents[1]
+sdk = Path(os.environ["X2C_HOME"]).resolve()
+package = sdk / "bin/x2c-app-package"
+app = json.loads((root / "app-release.json").read_text())
+if app["commit"].startswith("$"):
+    sys.exit("Build from a git archive of the MSet commit to embed its revision.")
+with tempfile.TemporaryDirectory(prefix="mset-home.") as temp:
+    work = Path(temp).resolve()
+    viewer = work / "viewer"
+    # Keep embedded Wasm separate from the ordinary viewer's split files.
+    env = dict(os.environ, X2C_HOME=str(sdk),
+               EMCC_CFLAGS="-sMEMORY64=2 -sSINGLE_FILE=1 -sSINGLE_FILE_BINARY_ENCODE=0")
+    subprocess.run(["make", "GPU=1", f"STILL_OUTPUT={viewer}", "web-build", "notices"],
+                   cwd=root, env=env, check=True)
+    shell = root / "web/home-screen"
+    subprocess.run(["node", shell / "bundle.mjs", viewer], check=True)
+    for name in ("index.html", "app.js"):
+        shutil.copyfile(shell / name, viewer / name)
+
+    archive = work / "viewer.zip"
+    subprocess.run([package, "web-zip", viewer, "builds/licenses", archive,
+                    "index.html", "app.js", "still.html", "shared.js", "shared-worker.js",
+                    "render.js", "project.js", "footer.js", "share.js", "footer-ui.js",
+                    "default-palette.json", "app-support.js", "app-identity.js"],
+                   cwd=root, check=True)
+    public = work / "public"
+    public.mkdir()
+    runpy.run_path(str(package))["public_files"](app, archive, public)
+    path = public / "app.webmanifest"
+    manifest = json.loads(path.read_text())
+    manifest["background_color"] = manifest["theme_color"] = "#101112"
+    path.write_text(json.dumps(manifest))
+    subprocess.run(["node", pack, public, output], check=True)

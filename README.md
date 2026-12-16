@@ -107,3 +107,33 @@ The application identity and packaging metadata live in `app-release.json`. Use 
 With the GPU-enabled toolchain, run `GPU=1 "$X2C_HOME/bin/x2c-app-package" stage <release-tag> /path/to/gwf.github.io --downloads <package-directory>`. This stages the viewer under `apps/mset/` and the native packages under `downloads/mset/`. Review and publish both directories together. After GitHub Pages deploys, run `node tests/site.cjs https://flake.org/apps/mset/` to verify the public viewer, shared views, embeds, and PNG export. Open `/apps/mset/still.html?gpu&page` to try the GPU preview.
 
 Keep the `builds/private/*-symbols.zip` archives from each release build with its tag for crash diagnosis.
+
+### Build the offline viewer
+
+Use the GPU toolchain from this revision and a checkout of x2c containing
+`tools/app-package/home-screen`. Use Node 26 with support for
+`Uint8Array.toBase64`. Export the committed source so Git records the
+revision in `app-release.json`. Keep the build separate from ordinary web
+and native builds.
+
+```sh
+export X2C_HOME=/path/to/gpu-toolchain
+work=$(mktemp -d)
+mkdir "$work/src"
+git archive HEAD | tar -xf - -C "$work/src"
+cd "$work/src"
+npm ci
+tools/build-home-screen /path/to/x2c "$work/offline"
+```
+
+The output is the complete static directory for `/apps/mset-offline/`.
+Keep that URL stable for installed updates and saved views. Record both
+source revisions and the file hashes before publishing. The command
+does not change the hosted viewer or publish files.
+
+For a local check, serve the directory on loopback and run
+`node tests/home-screen.mjs http://127.0.0.1:PORT/` with Playwright Chromium
+installed. The test restarts Chromium offline with a disposable profile.
+On macOS, run `swiftc -parse-as-library tests/home-screen.swift -o "$work/check"`
+and `"$work/check" "$work/offline"`. This check stops its private server
+and reopens the app in the same WebKit session.

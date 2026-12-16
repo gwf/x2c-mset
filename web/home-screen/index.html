@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101112">
+<meta name="description" content="Explore the Mandelbrot set. Pan, pinch to zoom, and return to your last view offline.">
+<title>MSet</title>
+<!-- home-screen -->
+<style>
+  :root { color-scheme: dark; font: 15px/1.45 system-ui,sans-serif; background: #101112; color: #fafafa; }
+  body { margin: 0; overflow: hidden; }
+  iframe { display: block; width: 100%; height: 100dvh; border: 0; }
+  #warning:not(:empty) { position: fixed; inset: auto 12px 68px; margin: auto; width: fit-content;
+    padding: 8px 12px; background: #202020; border-radius: 10px; }
+</style>
+<iframe id="viewer" data-mset-app title="Mandelbrot explorer" allow="fullscreen; clipboard-write; web-share" allowfullscreen></iframe>
+<output id="offline" data-transient hidden></output>
+<div id="warning" role="alert"></div>
+<script type="module" src="./app.js"></script>
+</html>
