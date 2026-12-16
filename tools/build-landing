@@ -25,11 +25,16 @@ html = html[:start] + (root / "web/home-screen/landing-head.html").read_text() +
 html = replace(html, '<iframe id="viewer"', '<iframe data-mset-app id="viewer"')
 html = replace(html, 'Help &amp; Share <span aria-hidden="true">\u24d8',
                'the MSet menu <span aria-hidden="true">\u2022\u2022\u2022')
+# Keep the guide's frame outside the installed worker's scope. A previous
+# worker can still serve the old viewer while an app window is open.
+viewer = replace((root / "web/still.html").read_text(),
+                 'src="./shared.js"', 'src="../mset-offline/shared.js"')
 script = replace(script, 'frame.src = viewerURL(fragment);',
-                 "frame.src = '../mset-offline/still.html' + fragment;")
+                 "frame.src = 'guide.html' + fragment;")
 
 out.mkdir()
 (out / "index.html").write_text(html)
+(out / "guide.html").write_text(viewer)
 (out / "landing.js").write_text(script)
 shutil.copyfile(site / "landing.css", out / "landing.css")
 shutil.copyfile(root / "web/share.js", out / "share.js")

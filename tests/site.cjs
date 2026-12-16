@@ -59,6 +59,7 @@ async function run() {
     assert.equal(await source.getByRole('link').getAttribute('href'),'https://github.com/gwf/x2c-mset');
     const frame = await (await landing.locator('#viewer').elementHandle()).contentFrame();
     await settled(frame);
+    assert.equal(new URL('./',frame.url()).href,new URL('./',root).href,'viewer stays in the guide directory');
     assert.match(frame.url(), /#view=-0\.5,0,1&palette=/);
     const box = await landing.locator('#viewer').boundingBox();
     const count = await frame.evaluate(() => performance.getEntriesByName('shared-done').length);

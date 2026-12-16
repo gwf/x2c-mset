@@ -45,7 +45,7 @@ export async function mountFooter(viewport, setPalette, readRamp, setDepth, view
     byId('home-link').href = appIdentity.homepage;
     byId('home-link').hidden = false;
     byId('reset-view').hidden = false;
-    byId('reset-view').onclick = () => location.replace(viewerURL(''));
+    byId('reset-view').onclick = () => location.replace(location.pathname);
   }
   if (!wasm._footer_init(Number(!!app))) throw Error('Could not initialize the WebGL 2 controls.');
   const test = new URLSearchParams(location.search).has('test');

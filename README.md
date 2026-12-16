@@ -141,10 +141,14 @@ and reopens the app in the same WebKit session.
 ### Pair the landing page with the offline viewer
 
 When both directories are hosted on one HTTPS origin, run
-`tools/build-landing "$work/landing"` from the same export. Stage its four
+`tools/build-landing "$work/landing"` from the same export. Stage its five
 files under `/apps/mset/` alongside the ordinary web assets. Keep the
 complete offline package at `/apps/mset-offline/`. The ordinary web build
 alone still uses its own viewer and manifest.
+
+The guide loads the installed viewer code in `/apps/mset/guide.html`.
+This keeps the frame outside the offline worker's scope while an older
+installation is open. Existing embeds continue to use `still.html`.
 
 Check the guide, embedded viewer, Download snapshot, Full screen and Back.
 Both the guide and the installed viewer share links under `/apps/mset/?full`
