@@ -32,16 +32,16 @@ window.addEventListener('hashchange', () => {
 });
 
 // Use an absolute URL so the copied iframe also works on another site.
-export function viewerURL(fragment, fullPage = false) {
-  const url = new URL(fullPage ? './' : 'still.html', import.meta.url);
+export function viewerURL(fragment, fullPage = false, base = import.meta.url) {
+  const url = new URL(fullPage ? './' : 'still.html', base);
   if (fullPage) url.search = 'full';
   url.hash = fragment;
   return url.href;
 }
 
-export function embedMarkup(fragment) {
+export function embedMarkup(fragment, base) {
   const frame = document.createElement('iframe');
-  frame.src = viewerURL(fragment);
+  frame.src = viewerURL(fragment, false, base);
   frame.title = 'Mandelbrot viewer';
   frame.width = '640';
   frame.height = '427';

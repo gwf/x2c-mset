@@ -92,7 +92,12 @@ async function run() {
     const download = await pending;
     assert.equal(await image(frame,await fs.readFile(await download.path())),expected,'PNG pixels');
 
-    const fresh = await browser.newPage({viewport});
+    // The recipient already has a different camera and palette in the installed app.
+    const key = 'mset:' + new URL('../mset-offline/',root).pathname;
+    const prior = '#view=-0.72,0.12,3&palette=36678085,0,3,3,67,144,118';
+    const fresh = await browser.newPage({viewport, storageState:{cookies:[], origins:[
+      {origin:root.origin, localStorage:[{name:key, value:prior}]}
+    ]}});
     assert.equal((await fresh.goto(link)).status(),200);
     const full = await (await fresh.locator('#viewer').elementHandle()).contentFrame();
     await settled(full);
@@ -143,6 +148,7 @@ async function run() {
     await fresh.waitForFunction(() => document.activeElement.id === 'guide-title');
     await phone.waitForFunction(() => innerWidth < 390);
     assert.equal(new URL(phone.url()).hash,state);
+    assert.equal(await fresh.evaluate(k => localStorage.getItem(k),key),prior,'saved offline view');
     await fresh.setViewportSize(viewport);
     await fresh.goto(new URL('still.html?page'+state,root).href);
     await fresh.waitForURL(link);

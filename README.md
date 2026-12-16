@@ -147,6 +147,9 @@ complete offline package at `/apps/mset-offline/`. The ordinary web build
 alone still uses its own viewer and manifest.
 
 Check the guide, embedded viewer, Download snapshot, Full screen and Back.
+Both the guide and the installed viewer share links under `/apps/mset/?full`
+and embeds at `/apps/mset/still.html`. Opening a link in the browser must
+leave the recipient's saved offline view and palette intact.
 In Safari, use Add to Home Screen on the guide itself. The icon should
 open only the viewer. Wait for offline setup before checking a relaunch
 without a network connection.

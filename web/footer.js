@@ -36,6 +36,8 @@ export async function mountFooter(viewport, setPalette, readRamp, setDepth, view
   const elements = names.map(name => name === 'depth' ? viewport.querySelector('.zoom-slider') : byId(name));
   const wasm = await createFooter({canvas: overlay});
   const app = window.frameElement?.hasAttribute('data-mset-app');
+  // Share the ordinary site. Opening the installed app saves the incoming view.
+  const shareBase = app ? new URL('../mset/', import.meta.url) : import.meta.url;
   if (app) {
     byId('info').textContent = 'MSet menu';
     byId('help-share').setAttribute('aria-label', 'MSet');
@@ -124,7 +126,7 @@ export async function mountFooter(viewport, setPalette, readRamp, setDepth, view
   // X's compose window, where the person pastes it.
   const postText = 'A corner of the Mandelbrot set I found. Make your own:';
   function postView() {
-    const file = snapshot(), link = viewerURL(viewFragment(), true);
+    const file = snapshot(), link = viewerURL(viewFragment(), true, shareBase);
     if (matchMedia('(pointer: coarse)').matches && navigator.canShare) {
       const share = image => {
         if (navigator.canShare({files: [image]}))
@@ -309,7 +311,7 @@ export async function mountFooter(viewport, setPalette, readRamp, setDepth, view
   for (const name of ['copy-link','copy-embed'])
     byId(name).addEventListener('click', () => {
       const fragment = viewFragment();
-      const text = name === 'copy-link' ? viewerURL(fragment, true) : embedMarkup(fragment);
+      const text = name === 'copy-link' ? viewerURL(fragment, true, shareBase) : embedMarkup(fragment, shareBase);
       navigator.clipboard?.writeText(text).catch(() => {});
     });
   const accessible = viewport.querySelector('.accessible');
