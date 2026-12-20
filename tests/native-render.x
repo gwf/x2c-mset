@@ -3,7 +3,7 @@ import "x2cui" with Offscreen, Ui;
 #include "../canvas.x"
 #include "../palette-generator.x"
 #include "../native/workers.x"
-#include "../navigation.x"
+#include "../native/resume.x"
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -620,6 +620,57 @@ static int _write_palette_stops(void) {
   return fields == EOF && !ferror(stdin) && !fflush(stdout) ? 0 : 1;
 }
 
+static void _check_resume(void) {
+  Navigation nav = home_navigation();
+  const char *fixture = "--resume-view=-0.75,0.2,50,-0.742,0.216,500,1,3;"
+                        "7,90,4,2,100,100,100;4294967295,359,24,10,56,75,120;98,0,2,1,50,150,80;";
+  _require(resume_view(nav, fixture), "could not load restart argument");
+  nav.real = -.743643887037151;
+  nav.deep_zoom = 0x1p42;
+  char argument[RESUME_SIZE];
+  save_view(nav, argument);
+  Navigation restored = home_navigation();
+  _require(resume_view(restored, argument), "could not reload saved view");
+  _require(restored.real == nav.real && restored.imaginary == .2 && restored.zoom == 50 &&
+           restored.deep_real == -.742 && restored.deep_imaginary == .216 && restored.deep_zoom == 0x1p42,
+           "restart changed camera or depth anchor");
+  MapSettings *s = mandelbrot_footer_state();
+  _require(s.index == 1 && s.seed == 4294967295u && s.rotation == 359 && s.stops == 24 &&
+           s.cycles == 10 && s.saturation == 56 && s.contrast == 75 && s.brightness == 120,
+           "restart changed selected palette");
+  mandelbrot_footer_step(-1);
+  _require(mandelbrot_footer_state().seed == 7, "lost previous palette");
+  mandelbrot_footer_step(1);
+  mandelbrot_footer_step(1);
+  _require(mandelbrot_footer_state().seed == 98, "lost next palette");
+  const char *invalid[] = {
+    "--resume-view=nan,0,1,0,0,1,0,1;0,0,2,1,0,0,0;",
+    "--resume-view=0,0,1,0,0,0,0,1;0,0,2,1,0,0,0;",
+    "--resume-view=0,0,1,0,0,1,1,1;0,0,2,1,0,0,0;",
+    "--resume-view=0,0,1,0,0,1,0,1;4294967296,0,2,1,0,0,0;",
+    "--resume-view=0,0,1,0,0,1,0,2;0,0,2,1,0,0,0;1,0,25,1,0,0,0;",
+    "--resume-view=0,0,1,0,0,1,0,1;0,0,2,1,0,0,201;",
+    "--resume-view=0,0,1,0,0,1,0,1;0,0,2,1,0,0,0;x",
+  };
+  for (size_t i = 0; i < sizeof invalid / sizeof *invalid; i++)
+    _require(!resume_view(restored, invalid[i]), "accepted invalid view");
+  argument[strlen(argument) - 1] = 0;
+  _require(!resume_view(restored, argument) && restored.real == nav.real &&
+           mandelbrot_footer_state().seed == 98, "invalid restart changed state");
+
+  for (unsigned i = 0; i < RESUME_MAPS; i++) {
+    mandelbrot_footer_step(1);
+    mandelbrot_footer_state().seed = 4294967295u - i;
+  }
+  mandelbrot_footer_step(-1);
+  unsigned seed = mandelbrot_footer_state().seed;
+  save_view(restored, argument);
+  _require(resume_view(restored, argument) && mandelbrot_footer_state().seed == seed &&
+           mandelbrot_footer_state().index == RESUME_MAPS - 2, "long history lost selection");
+  mandelbrot_footer_step(1);
+  _require(mandelbrot_footer_state().seed == seed - 1, "long history lost next palette");
+}
+
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--palette-stops")) return _write_palette_stops();
   _require(argc >= 2 && argc <= 7, "expected native render output and optional filtered, home, motion, two-wheel and dial fixtures");
@@ -707,6 +758,7 @@ int main(int argc, char **argv) {
     if (argc >= 6) _two_wheels(argv[5], preset, ramp);
     if (argc >= 5) _write_motion(argv[4], preset, ramp);
   }
+  _check_resume();
   puts("Matched single-pass samples after two interrupted pans and at deep zoom.");
   return 0;
 }

@@ -35,3 +35,22 @@ void mandelbrot_footer_step(int direction) {
   }
   current = current.next;
 }
+
+const MapEntry *mandelbrot_footer_entry(void) => current;
+
+void clear_history_after(MapEntry *entry) {
+  while (entry.next) {
+    MapEntry *old = entry.next;
+    entry.next = old.next;
+    free(old);
+  }
+}
+
+// Transfer the validated list into the footer, retaining its static first entry.
+void mandelbrot_footer_restore(MapEntry *head, MapEntry *selected) {
+  clear_history_after(&first);
+  first = *head;
+  head.next = NULL;
+  if (first.next) first.next.previous = &first;
+  current = selected == head ? &first : selected;
+}

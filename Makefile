@@ -150,7 +150,7 @@ endif
 # Wasm rounds multiply and add separately in the orbit iteration.
 NATIVE_FLAGS := -g -I builds/generated --c-include-dir builds/generated -O2 -Xcc -ffp-contract=off -I "$(NATIVE_CUI)" --c-include-dir "$(NATIVE_CUI)" --c-include-dir "$(CURDIR)" --c-include-dir "$(CURDIR)/native"
 RENDER_SOURCES := palette-generator.x render.x $(SOURCES)
-NATIVE_SOURCES := native/workers.x navigation.x $(RENDER_SOURCES) canvas.x footer.x footer-ui.x
+NATIVE_SOURCES := native/resume.x native/workers.x navigation.x $(RENDER_SOURCES) canvas.x footer.x footer-ui.x
 
 ifeq ($(GPU),1)
 NATIVE_GPU_FLAGS := -D MSET_GPU --c-include-dir builds --c-include-dir "$(GPU_PACKAGE)/src" --c-include-dir "$(GPU_PACKAGE)/cui"

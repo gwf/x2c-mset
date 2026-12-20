@@ -1,6 +1,6 @@
 import "x2cui" with App, Ui;
 #include "../palette-generator.x"
-#include "../navigation.x"
+#include "resume.x"
 #include "workers.x"
 #include <stdio.h>
 #include <string.h>
@@ -44,7 +44,7 @@ typedef struct Explorer {
 #endif
 } Explorer;
 
-int main(int argc, char **argv) {
+static int _run(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--version")) {
     printf("%s %s\n", APP_NAME, APP_VERSION);
     return 0;
@@ -71,6 +71,7 @@ int main(int argc, char **argv) {
   Ui ui = app.ui();
   ui.set_theme(CUI_THEME_DARK);
   auto NativeApp host = $native_app(app, false);
+  host.enable_restart();
   Explorer viewer = {
     .host = host,
     .ui = ui, .window = cui_app_native_window(app),
@@ -83,6 +84,7 @@ int main(int argc, char **argv) {
     viewer.projection = &projection;
   }
 #endif
+  if (argc == 2) resume_view(viewer.nav, argv[1]);
   if (!_apply_palette(viewer)) return 1;
   void *pinch = mset_install_pinch(viewer.window, _pinch_at, &viewer);
   defer mset_remove_pinch(pinch);
@@ -102,8 +104,18 @@ int main(int argc, char **argv) {
     }
     if (!ok) return 1;
     host.dialogs(ui);
+    if (host.restart_pending()) {
+      char argument[RESUME_SIZE];
+      save_view(viewer.nav, argument);
+      if (host.restart(String.new(argument))) break;
+    }
   }
   return 0;
+}
+
+int main(int argc, char **argv) {
+  int status = _run(argc, argv);
+  return status ? status : NativeApp.relaunch();
 }
 
 static App _open(bool hidden, cui_renderer_kind renderer) =>
