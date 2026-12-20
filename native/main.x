@@ -5,6 +5,7 @@ import "x2cui" with App, Ui;
 #include <stdio.h>
 #include <string.h>
 #include "app-identity.h"
+import "app_crash" with AppCrash;
 import "app_native" with NativeApp;
 #include <stdlib.h>
 #include "../canvas.x"
@@ -48,6 +49,7 @@ int main(int argc, char **argv) {
     printf("%s %s\n", APP_NAME, APP_VERSION);
     return 0;
   }
+  AppCrash.mark_test(false);
   auto App app = NULL;
   bool hidden = getenv("CUI_SCREENSHOT") != NULL;
 #ifdef MSET_GPU
