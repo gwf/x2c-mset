@@ -70,7 +70,7 @@ To use a different port, run `make web PORT=4500`. Then launch native with `MSET
 
 On macOS, the build uses Apple Command Line Tools, Git, Make, Python 3, Node.js, and Emscripten with `emcc` and `emar` on PATH. The browser build also uses SDL2 through Emscripten. The first build downloads this port. The tested compiler versions are x2c 0.16.3 and Emscripten 6.0.13-git.
 
-The Makefile defaults to `~/.local/x2c`. If that installation already contains x2cui for native and Wasm plus the Wasm x2c runtime, use it directly. To build the prerequisites in a new private prefix, run:
+The Makefile defaults to `~/.local/x2c`. If that installation already contains app_native and its dependencies, x2cui for native and Wasm, and the Wasm x2c runtime, use it directly. To build the prerequisites in a new private prefix, run:
 
 ```sh
 tools/build-toolchain "$PWD/builds/toolchain"
@@ -80,7 +80,7 @@ make web
 
 For a native-only Ubuntu 24.04 build, install `build-essential clang cmake git curl python3 pkg-config libgl-dev libx11-dev libglib2.0-dev`. Run `tools/build-toolchain "$PWD/builds/toolchain" --native-only`, set `X2C_HOME` to that directory, and run `make native-dist`.
 
-The ordinary setup script builds x2c and both x2cui targets from x2c revision `16034164dc871e37f74855110bda1923df8ebb80`. The x2cui dependency manifest pins CUI at `532c9c23fcbc`. Use a new destination directory for each install. No sibling source checkout is required.
+The setup script builds x2c, x2cui, app_update, file_store, app_crash and app_native from x2c revision `856efc471e7c1cf7b29f7b56f354cad11c15d9b8`. Set `X2C_REPOSITORY` to an absolute path to build from a local Git repository containing that revision. Use a new destination directory for each install. No sibling source checkout is required.
 
 ## Verify and package
 

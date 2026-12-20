@@ -1,12 +1,11 @@
-import "x2cui" with App, AppMenu, Ui;
+import "x2cui" with App, Ui;
 #include "../palette-generator.x"
 #include "../navigation.x"
 #include "workers.x"
 #include <stdio.h>
 #include <string.h>
 #include "app-identity.h"
-#include "app-update-dialog.x"
-#include "app-crash-notice.x"
+import "app_native" with NativeApp;
 #include <stdlib.h>
 #include "../canvas.x"
 #include "host.h"
@@ -22,9 +21,7 @@ typedef struct GpuDisplay *GpuDisplay;
 typedef struct Explorer {
   Raster raster;
   NativeWorkers workers;
-  AppMenu menu;
-  AppUpdateDialog updates;
-  AppCrashNotice crash;
+  NativeApp host;
   ColorRamp ramp;
   Ui ui;
   void *window;
@@ -71,14 +68,9 @@ int main(int argc, char **argv) {
   app.set_title_visible(false);
   Ui ui = app.ui();
   ui.set_theme(CUI_THEME_DARK);
-  auto AppMenu menu = AppMenu.open_with_updates(app, String.new(APP_NAME), String.new(APP_VERSION), false);
-  menu.set_about(String.new(APP_BUILD), String.new(APP_AUTHOR),
-    String.new(APP_HOMEPAGE), String.new(APP_BUILT_WITH));
-  auto AppUpdateDialog updates = AppUpdateDialog.new(APP_ID, APP_SLUG, APP_HOMEPAGE, APP_VERSION, APP_BUILD, APP_COMMIT);
-  auto AppCrashNotice crash = AppCrashNotice.new(String.new(APP_ID), String.new(APP_SLUG),
-    String.new(APP_NAME), String.new(APP_SUPPORT));
+  auto NativeApp host = $native_app(app, false);
   Explorer viewer = {
-    .menu = menu, .updates = updates, .crash = crash,
+    .host = host,
     .ui = ui, .window = cui_app_native_window(app),
     .nav = home_navigation(),
   };
@@ -99,11 +91,11 @@ int main(int argc, char **argv) {
   defer ui.image_destroy(viewer.texture);
   defer _close_projection(viewer);
 
-  while (menu.frame()) {
-    menu.draw();
-    crash.draw(ui);
+  while (host.menu.frame()) {
+    host.menu.draw();
+    host.notice(ui);
     if (!_draw_frame(viewer)) return 1;
-    updates.draw(menu, ui);
+    host.dialogs(ui);
   }
   return 0;
 }
@@ -292,7 +284,7 @@ static void _apply_move(Explorer &e) {
 
 static void _pinch_at(void *user, double x, double y, double factor, bool begin, bool end) {
   Explorer *e = user;
-  if (e.updates.visible || e.menu.presenting() || (e.crash && e.crash.preview)) return;
+  if (e.host.modal() || e.host.menu.presenting()) return;
   if (begin) e.gesture.release(-1);
   if (begin && !e.gesture.count &&
       e.gesture.press(e.ui, -1, x, y, e.raster.camera.width, e.raster.camera.height, true))
@@ -303,7 +295,7 @@ static void _pinch_at(void *user, double x, double y, double factor, bool begin,
 
 static bool _viewer_input(Ui ui, const cui_input_event *ev, void *user) {
   Explorer *e = user;
-  if (e.updates.visible || e.menu.presenting() || AppCrashNotice.owns_input(e.crash, ui, ev)) return false;
+  if (e.host.menu.presenting() || e.host.owns_input(ui, ev)) return false;
   switch (ev.kind) {
   case CUI_INPUT_MOUSE_MOVE: {
     if (!e.gesture.count) footer_mouse_focus();
