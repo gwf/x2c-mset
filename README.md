@@ -80,7 +80,7 @@ make web
 
 For a native-only Ubuntu 24.04 build, install `build-essential clang cmake git curl python3 pkg-config libgl-dev libx11-dev libglib2.0-dev`. Run `tools/build-toolchain "$PWD/builds/toolchain" --native-only`, set `X2C_HOME` to that directory, and run `make native-dist`.
 
-The setup script builds x2c, x2cui, app_update, file_store, app_crash and app_native from x2c revision `8c9734f7829532e3a1bdc33ba010ea43ceb6bfb2`. Set `X2C_REPOSITORY` to an absolute path to build from a local Git repository containing that revision. Use a new destination directory for each install. No sibling source checkout is required.
+The setup script builds x2c, x2cui, app_update, file_store, app_crash and app_native from x2c revision `e6f6ac3894e18b6500bc52f2d07624bbf4905459`. Set `X2C_REPOSITORY` to an absolute path to build from a local Git repository containing that revision. Use a new destination directory for each install. No sibling source checkout is required.
 
 MSet marks `CUI_SCREENSHOT` launches as automated runs. For other native automation, set `X2C_APP_TEST=1` only on the test process. This keeps test crashes out of the normal crash notice.
 

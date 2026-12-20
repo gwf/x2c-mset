@@ -95,8 +95,12 @@ int main(int argc, char **argv) {
 
   while (host.menu.frame()) {
     host.menu.draw();
-    host.notice(ui);
-    if (!_draw_frame(viewer)) return 1;
+    bool ok = false;
+    ui.box (dir: stack, width: fill, height: fill) {
+      ui.column (width: fill, height: fill) ok = _draw_frame(viewer);
+      host.notice(ui);
+    }
+    if (!ok) return 1;
     host.dialogs(ui);
   }
   return 0;
