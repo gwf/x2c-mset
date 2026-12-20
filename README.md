@@ -14,7 +14,7 @@ Explore the Mandelbrot set on macOS, on Linux, or in a browser. Each viewer open
 - **Linux.** On Ubuntu 24.04 x86-64, run `sudo apt install ./mset-linux-amd64.deb` to install the app and its dependencies. Start **MSet** from the app menu or run `mset` in a terminal. The viewer uses X11 and can run under XWayland. Drag to pan and scroll to zoom.
 - **Browser.** To run the web package locally, unzip `mset-web.zip` and run `python3 serve.py --open` in the extracted directory.
 
-On macOS and Ubuntu, choose **MSet → Check for Updates…**. Choose **Install Update** to install the release from flake.org. Reopen MSet to use the new version.
+On macOS or Ubuntu, choose **MSet → Check for Updates…**, then **Update and Restart**. On Ubuntu, approve the package manager's authorization prompt. MSet reopens at the same view and zoom with the selected palette and its adjustments. For histories longer than 1,800 entries, MSet retains the closest 1,800 entries including the selection.
 
 After a native crash, the next launch can show **View Report**. You can
 inspect the diagnostic, copy it, and open this repository's Issues page.
@@ -80,7 +80,7 @@ make web
 
 For a native-only Ubuntu 24.04 build, install `build-essential clang cmake git curl python3 pkg-config libgl-dev libx11-dev libglib2.0-dev`. Run `tools/build-toolchain "$PWD/builds/toolchain" --native-only`, set `X2C_HOME` to that directory, and run `make native-dist`.
 
-The setup script builds x2c, x2cui, app_update, file_store, app_crash and app_native from x2c revision `e6f6ac3894e18b6500bc52f2d07624bbf4905459`. Set `X2C_REPOSITORY` to an absolute path to build from a local Git repository containing that revision. Use a new destination directory for each install. No sibling source checkout is required.
+The setup script builds x2c, x2cui, app_update, file_store, app_crash and app_native from x2c revision `9bf23f928bf9c76ba64503d1323023ee6ee89f5c`. Set `X2C_REPOSITORY` to an absolute path to build from a local Git repository containing that revision. Use a new destination directory for each install. No sibling source checkout is required.
 
 MSet marks `CUI_SCREENSHOT` launches as automated runs. For other native automation, set `X2C_APP_TEST=1` only on the test process. This keeps test crashes out of the normal crash notice.
 
