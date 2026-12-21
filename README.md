@@ -80,7 +80,7 @@ make web
 
 For a native-only Ubuntu 24.04 build, install `build-essential clang cmake git curl python3 pkg-config libgl-dev libx11-dev libglib2.0-dev`. Run `tools/build-toolchain "$PWD/builds/toolchain" --native-only`, set `X2C_HOME` to that directory, and run `make native-dist`.
 
-The setup script builds x2c, x2cui, app_update, file_store, app_crash and app_native from x2c revision `9bf23f928bf9c76ba64503d1323023ee6ee89f5c`. Set `X2C_REPOSITORY` to an absolute path to build from a local Git repository containing that revision. Use a new destination directory for each install. No sibling source checkout is required.
+The setup script builds x2c, x2cui, app_update, file_store, app_crash and app_native from x2c revision `8cb79d69f42cb08df92977762a4ef08a20e0f121`. Set `X2C_REPOSITORY` to an absolute path to build from a local Git repository containing that revision. Use a new destination directory for each install. No sibling source checkout is required.
 
 MSet marks `CUI_SCREENSHOT` launches as automated runs. For other native automation, set `X2C_APP_TEST=1` only on the test process. This keeps test crashes out of the normal crash notice.
 
@@ -104,6 +104,10 @@ to include the browser WebGPU checks.
 
 ### Publish the hosted viewer
 
+The packager derives the slug and both standard download names. Keep
+`.git-archive-id` with the source when exporting a release. The Debian
+target selects the standard app_native dependencies with `--native-app`.
+
 The application identity and packaging metadata live in `app-release.json`. Use the toolchain built by `tools/build-toolchain` and set `X2C_HOME` to that installation. From the release tag, run `make GPU=1 native-dist` on macOS for the opt-in GPU preview. On Ubuntu 24.04 x86-64, use the native-only stock toolchain and run `make native-dist`. Gather both packages in one directory.
 
 With the GPU-enabled toolchain, run `GPU=1 "$X2C_HOME/bin/x2c-app-package" stage <release-tag> /path/to/gwf.github.io --downloads <package-directory>`. This stages the viewer under `apps/mset/` and the native packages under `downloads/mset/`. Review and publish both directories together. After GitHub Pages deploys, run `node tests/site.cjs https://flake.org/apps/mset/` to verify the public viewer, shared views, embeds, and PNG export. Open `/apps/mset/still.html?gpu&page` to try the GPU preview.
@@ -115,7 +119,7 @@ Keep the `builds/private/*-symbols.zip` archives from each release build with it
 Use the GPU toolchain from this revision and a checkout of x2c containing
 `tools/app-package/home-screen`. Use Node 26 with support for
 `Uint8Array.toBase64`. Export the committed source so Git records the
-revision in `app-release.json`. Keep the build separate from ordinary web
+revision in `.git-archive-id`. Keep the build separate from ordinary web
 and native builds.
 
 ```sh

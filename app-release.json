@@ -1,42 +1,25 @@
 {
   "id": "org.flake.mset",
-  "slug": "mset",
   "name": "MSet",
   "icon": "art/app-icon.png",
   "support": "https://github.com/gwf/x2c-mset/issues",
   "author": "Gary William Flake",
   "version": "0.2.14",
   "build": "11",
-  "commit": "$Format:%H$",
   "homepage": "https://flake.org/apps/mset/",
-  "description": "Interactive Mandelbrot explorer\nPan, zoom, adjust palettes, and share or export the current view.",
+  "summary": "Interactive Mandelbrot explorer",
+  "description": "Pan, zoom, adjust palettes, and share or export the current view.",
   "linux": {
     "section": "graphics",
     "categories": [
       "Graphics",
       "Science"
     ],
-    "dependencies": [
-      "curl",
-      "pkexec",
-      "libc6 (>= 2.39)",
-      "libglib2.0-0t64",
-      "libgtk-3-0t64",
-      "libx11-6",
-      "libgl1",
-      "zenity",
-      "xdg-utils"
-    ],
     "maintainer": "Gary William Flake <489848+gwf@users.noreply.github.com>",
     "comment": "Explore the Mandelbrot set"
   },
   "web_exclude": [
-    "serve.py",
     "shared.html",
     "still-embed.html"
-  ],
-  "downloads": [
-    "mset-macos-arm64.zip",
-    "mset-linux-amd64.deb"
   ]
 }

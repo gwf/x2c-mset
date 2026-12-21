@@ -20,8 +20,8 @@ if output.exists() or not pack.is_file():
 root = Path(__file__).resolve().parents[1]
 sdk = Path(os.environ["X2C_HOME"]).resolve()
 package = sdk / "bin/x2c-app-package"
-app = json.loads((root / "app-release.json").read_text())
-if app["commit"].startswith("$"):
+packager = runpy.run_path(str(package))
+if (root / ".git-archive-id").read_text().strip().startswith("$"):
     sys.exit("Build from a git archive of the MSet commit to embed its revision.")
 with tempfile.TemporaryDirectory(prefix="mset-home.") as temp:
     work = Path(temp).resolve()
@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory(prefix="mset-home.") as temp:
                    cwd=root, check=True)
     public = work / "public"
     public.mkdir()
-    runpy.run_path(str(package))["public_files"](app, archive, public)
+    packager["public_files"](packager["metadata"](root), archive, public)
     path = public / "app.webmanifest"
     manifest = json.loads(path.read_text())
     manifest["background_color"] = manifest["theme_color"] = "#101112"
